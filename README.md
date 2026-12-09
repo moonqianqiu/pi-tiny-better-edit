@@ -128,6 +128,8 @@ Four tasks, three runs each, pi 1.8.0 with `read`/`edit` as the only tools, coun
 
 The shape of that table is the whole trade: a single small edit costs a few hundred tokens more, because every row of the read stays in context and is re-sent on each turn. A change that needs more than one call costs a thousand less, because the model stops needing a second look.
 
+The plugin's per-run spread is visibly tighter (4,830–4,892 on the 22-line task where the built-in ranged 4,452–4,533): the model is choosing between the same two calls every time instead of composing exact old text.
+
 Caveats, stated plainly: n=3 per cell, one small model (`sensenova-6.8-flash-lite` behind a local gateway), 22- and 96-line files. Only the rename difference is outside the noise. `npm run ab` reproduces it with your own `.testkey`.
 
 ## What this deliberately does not do
