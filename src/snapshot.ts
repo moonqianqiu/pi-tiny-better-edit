@@ -94,6 +94,32 @@ export class SnapshotStore {
 		this.files.delete(abs);
 	}
 
+	/**
+	 * Rebuild a file's snapshot from what is on disk now, authorizing the given
+	 * rows. Used when a refusal prints rows: the anchors it shows must be usable,
+	 * or the model has to re-read to fix an error the error itself caused.
+	 */
+	adopt(abs: string, lines: Line[], indexes: readonly number[]): void {
+		const entry = this.files.get(abs);
+		if (!entry) return;
+		const rows = buildAnchorRows(lines);
+		const tags = new Map<string, AnchorRow>(entry.tags);
+		for (const index of indexes) {
+			const row = rows[index];
+			if (row) tags.set(row.tag, row);
+		}
+		let text = "";
+		for (const line of lines) text += line.text + line.eol;
+		this.files.set(abs, {
+			...entry,
+			lines,
+			rows,
+			tags,
+			digest: digestOf(text),
+			at: ++this.tick,
+		});
+	}
+
 	/** Total rows remembered, for the cap. */
 	get rowCount(): number {
 		let total = 0;

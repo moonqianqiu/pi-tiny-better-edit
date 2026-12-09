@@ -160,11 +160,30 @@ export async function writeFileAtomic(abs: string, content: string, mode: number
 		await handle.sync();
 		await handle.close();
 		handle = undefined;
-		await chmod(temp, mode & 0o777);
-		await rename(temp, abs);
+		await chmod(temp, mode & 0o777).catch(() => {});
+		await renameWithRetry(temp, abs);
 	} catch (error) {
 		if (handle) await handle.close().catch(() => {});
 		await unlink(temp).catch(() => {});
 		throw error;
+	}
+}
+
+/**
+ * On Windows a rename fails while another process (editor, indexer, antivirus)
+ * holds the target open. Those holds are short, so a few retries is the fix.
+ */
+async function renameWithRetry(from: string, to: string): Promise<void> {
+	const delays = [0, 20, 60, 150];
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await rename(from, to);
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			const retryable = code === "EPERM" || code === "EBUSY" || code === "EACCES";
+			if (!retryable || attempt >= delays.length - 1) throw error;
+			await new Promise((done) => setTimeout(done, delays[attempt + 1]));
+		}
 	}
 }

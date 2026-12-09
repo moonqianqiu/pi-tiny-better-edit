@@ -35,7 +35,7 @@ function rowsOf(result) {
 	const text = result.content.map((block) => block.text ?? "").join("\n");
 	return text
 		.split("\n")
-		.map((row) => row.replace(/^[+-] /, ""))
+		.map((row) => row.replace(/^[+-] /, "").trimStart())
 		.filter((row) => /^[0-9A-Za-z]{3}\u2502/.test(row));
 }
 
@@ -118,6 +118,27 @@ test("a changed line is refused with the current row", async () => {
 			},
 		);
 		assert.equal(await ws.text(), "one\nTWO!\nthree\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("the anchor printed in a rejection can be used immediately", async () => {
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await writeFile(ws.file, "zero\none\nTWO!\nthree\n", "utf-8");
+		const message = await ws
+			.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[1]), text: "two" }] })
+			.then(() => assert.fail("the edit should have been refused"))
+			.catch((error) => error.message);
+
+		const fresh = rowsOf({ content: [{ text: message }] }).find((row) => row.includes("TWO!"));
+		assert.ok(fresh, "the refusal carries the current row");
+
+		// No read in between: the rejection's own anchor has to work.
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(fresh), text: "TWO" }] });
+		assert.equal(await ws.text(), "zero\none\nTWO\nthree\n");
 	} finally {
 		await ws.cleanup();
 	}

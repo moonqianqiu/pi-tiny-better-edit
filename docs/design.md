@@ -358,6 +358,23 @@ help.ts        完整手册（仅 help 调用时返回）
 7. 同一 no-op 连打 3 次（`E_LOOP`）
 8. 模拟 rename 失败（三态 `UNKNOWN` → 模型改 read）
 
+**已验证（`npm run e2e`，真机 pi 1.8.0 + 本地 OpenAI 兼容 mock 端点，脚本化模型按工具的**真实返回**决定下一步）**：
+
+| 场景 | 结果 |
+|---|---|
+| 读 → 用输出的锚改一行 | ✅ 文件按预期重写 |
+| 读 → 外部改目标行 → 用 `E_STALE` 回吐的锚直接重试 | ✅ 一次成功，无 re-read |
+| 读 → 改 → 用 diff 里的新锚再改 | ✅ 一次成功，无 re-read |
+
+第 2 条第一次跑就抓到一个真 bug：`E_STALE` 回吐里的"新锚"是 `windowRows` 临时重建的，
+从未进过快照，模型照着它重试只会拿到 `E_UNKNOWN`——**声称的零成本恢复其实是假的**。
+修法是拒绝路径上把回吐的窗口行 `adopt` 进快照（`SnapshotStore.adopt`），
+并发抖的 `next` 文案由"Read the file again"改成"Retry with the fresh anchor printed below"。
+单测（`the anchor printed in a rejection can be used immediately`）与 e2e 双重锁住。
+
+第 3 条同时验证了"diff 里的新锚可用"这条免 read 承诺；它此前失效过一次，
+原因是 `servedFrom/servedTo` 按范围授权，与实际印出的行并不一致。
+
 ### 10.3 token 测量
 
 复用 `measure.mjs`（抓取注册的 tool 定义，按 chars/4 折算）与本项目 README 的对比表。

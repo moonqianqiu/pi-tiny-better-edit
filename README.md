@@ -106,7 +106,10 @@ No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`wri
 ```sh
 npm run check      # tsc --noEmit + node --test test/*.test.mjs
 npm run measure    # resident prompt cost
+npm run e2e        # real pi, scripted model: read → edit, stale repair, chained edit
 ```
+
+`npm run e2e` needs the pi binary in `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip.
 
 `docs/design.md` holds the full design: the protocol, the correctness model, the audit of pi 1.8.0's built-ins, and why each token is in the prompt.
 

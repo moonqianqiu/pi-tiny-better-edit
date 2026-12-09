@@ -25,7 +25,7 @@ export interface ToolErrorInit {
 }
 
 const DEFAULT_NEXT: Record<ErrorCode, string> = {
-	E_STALE: "Read the file again, then retry with the fresh anchors.",
+	E_STALE: "Retry with the fresh anchor printed below; no re-read is needed.",
 	E_UNKNOWN: "Read the file first; anchors only exist for rows you were served.",
 	E_FOREIGN: "Use anchors from this file's own read output.",
 	E_AMBIG: "Retry with one of the candidates listed above.",

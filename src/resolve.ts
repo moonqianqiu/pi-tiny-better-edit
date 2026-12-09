@@ -19,14 +19,28 @@ export interface ResolvedAnchor {
 }
 
 /** Rows around a line index, for an error that has to show the current state. */
-export function windowRows(lines: Line[], index: number, radius = 2): string[] {
-	if (lines.length === 0) return [];
-	const rows = buildAnchorRows(lines);
-	const start = Math.max(0, Math.min(index, lines.length - 1) - radius);
-	const end = Math.min(lines.length, start + radius * 2 + 1);
-	const out: string[] = [];
-	for (let i = start; i < end; i++) out.push(` ${renderRow(rows[i], lines[i].text)}`);
-	return out;
+export function windowRange(length: number, index: number, radius = 2): { start: number; end: number } {
+	const start = Math.max(0, Math.min(index, Math.max(0, length - 1)) - radius);
+	return { start, end: Math.min(length, start + radius * 2 + 1) };
+}
+
+/**
+ * Refuse, but make the rows printed usable: the anchor in a rejection has to
+ * work, or fixing the error costs the re-read the rejection was meant to save.
+ */
+function refuse(
+	code: "E_STALE" | "E_AMBIG",
+	message: string,
+	current: Line[],
+	indexes: number[],
+	store: SnapshotStore,
+	abs: string,
+): never {
+	store.adopt(abs, current, indexes);
+	const rows = buildAnchorRows(current);
+	const detail = indexes.slice(0, 5).map((i) => ` ${renderRow(rows[i], current[i].text)}`);
+	if (indexes.length > 5) detail.push(` … ${indexes.length - 5} more`);
+	throw new ToolError(code, message, { detail });
 }
 
 export function resolveAnchor(
@@ -55,9 +69,9 @@ export function resolveAnchor(
 	}
 
 	if (matches.length === 0) {
-		throw new ToolError("E_STALE", `the line at ${tag} changed since you read it.`, {
-			detail: windowRows(current, row.index),
-		});
+		const { start, end } = windowRange(current.length, row.index);
+		const indexes = Array.from({ length: Math.max(0, end - start) }, (_, i) => start + i);
+		refuse("E_STALE", `the line at ${tag} changed since you read it.`, current, indexes, store, snapshot.abs);
 	}
 	if (matches.length === 1) {
 		return { index: matches[0], shifted: true, row };
@@ -69,8 +83,5 @@ export function resolveAnchor(
 		return { index: matches[row.k], shifted: matches[row.k] !== row.index, row };
 	}
 
-	const candidates = buildAnchorRows(current);
-	const detail = matches.slice(0, 5).map((i) => ` ${renderRow(candidates[i], current[i].text)}`);
-	if (matches.length > 5) detail.push(` … ${matches.length - 5} more`);
-	throw new ToolError("E_AMBIG", `${tag} now matches ${matches.length} identical lines.`, { detail });
+	refuse("E_AMBIG", `${tag} now matches ${matches.length} identical lines.`, current, matches, store, snapshot.abs);
 }
