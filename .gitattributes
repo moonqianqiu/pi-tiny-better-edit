@@ -1,0 +1,5 @@
+# Keep sources byte-identical on every platform: this repo edits text and
+# compares anchors, so a checkout must not rewrite line endings.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
