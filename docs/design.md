@@ -72,6 +72,7 @@ d2xX│}
 - **锚点**：3 字符 base62（`[0-9A-Za-z]`），238,328 个/文件。
 - **无行号**：省 3 chars/行（200 行 ≈ 150 tok），并彻底消除"插入行导致行号漂移"这一整类失败。
 - **分隔符**：`│`（U+2502）。锚点与内容之间只有一个分隔符，`│` 右侧永远是原始行内容，字节保真。
+- **行数口径**：末尾换行**不额外算一行**（与 `truncateHead`、grep、编辑器一致）。内置工具用 `split("\n")` 会把尾部空行算作一行，这里有意偏离，避免"42 lines 到底几行"的困惑。
 
 ### 3.2 锚点生成
 
@@ -106,6 +107,13 @@ tag = base62_3(h)
 - `from` 与 `to` 相同 = 单行
 - `text` 为空 = 删除
 - 一次调用多段编辑，全部对**读时的快照**校验，任一不合法则一条都不写
+
+**参数宽容（必须实现，来自内置工具的实战教训）**：内置 `edit` 的源码里明确写着"有些模型（Opus 4.6、GLM-5.1）会把 `edits` 发成 JSON 字符串，另有模型直接发单个对象"。我们用 `prepareArguments` 做同样的兜底：
+
+- `edits` 是字符串 → 尝试 `JSON.parse`，成功且为数组/对象则采用
+- `edits` 是单个对象 → 包成单元素数组
+- 顶层出现 `from`/`to`/`text` → 并入 `edits`
+- 解析失败不抛错，交给 schema 校验给出可读错误
 
 ### 3.4 成功返回
 
@@ -162,15 +170,19 @@ edited src/cart.ts
 ### 4.4 写路径
 
 1. `withFileMutationQueue(absPath)` 排队（与 pi 内置 `edit`/`write` 共用队列，防相互覆盖）
-2. 写前重新读取并比对快照 digest 与目标区间字节；不一致 → 重跑 §4.2
-3. 写临时文件 → `fsync` → `rename` 覆盖；保留权限位；解析符号链接只写目标实体
-4. 发布结果三态（吸收 criogaid）：
+2. 写前 `access(R_OK | W_OK)` 预检，失败给出可读错误
+3. 重新读取并比对快照 digest 与目标区间字节；不一致 → 重跑 §4.2
+4. **先算 diff 再写**（内置工具的做法）：diff 计算失败不能发生在写成功之后
+5. 写临时文件 → `fsync` → `rename` 覆盖；保留权限位；解析符号链接只写目标实体
+6. 发布结果三态（吸收 criogaid）：
 
 | 状态 | 含义 | 模型应做 |
 |---|---|---|
 | `NOT_PUBLISHED` | 确定未写 | 按提示重试 |
 | `PUBLISHED` | 确定已写 | 不要重试 |
 | `UNKNOWN` | 写过程中异常，无法确认 | **先 read 再看**，禁止直接重试 |
+
+7. **abort 语义（照抄内置的原因）**：不在 abort 监听器里 reject，而是在每个 `await` 之后检查 `signal.aborted`。在监听器里 reject 会让 `withFileMutationQueue` 在文件操作仍在飞行时释放队列，另一个工具随即进来改同一个文件。
 
 ### 4.5 行尾（EOL）与 BOM
 
@@ -366,3 +378,65 @@ A/B 口径：同一批 fixture、同一模型、各跑 N 次，统计**提示词
 | 2026-12-09 | 锚点 3 字符，不显示行号 | 省 tokens，消除行号漂移类失败 |
 | 2026-12-09 | 不做 MVCC/SQLite，用内容摘要重定位替代租约 | 取 better-edit 的正确性，不取它的复杂度 |
 | 2026-12-09 | 错误 ≤ 2 行，规则进 help | 恢复信息按次付费，契约按轮付费 |
+| 2026-12-09 | 拒绝模糊匹配（内置的 NFKC 归一化） | 模糊会静默落到"相似行"，与"绝不改错行"冲突 |
+| 2026-12-09 | 非法 UTF-8：读容忍、写拒绝 | 写回会不可逆损坏字节 |
+| 2026-12-09 | 复用 `truncateHead` / `withFileMutationQueue` / 图片探测等公开 API | 行为对齐内置，且不与私有实现耦合 |
+
+---
+
+## 13. 内置工具行为对齐审计（pi 1.8.0）
+
+审计对象：`dist/core/tools/{read,edit,edit-diff,truncate,path-utils}.js`。目的：确保不因为"重写"而丢掉内置工具已经处理好的常见问题。
+
+### 13.1 read：必须复刻
+
+| # | 行为 | 内置做法 | 我们的做法 |
+|---|---|---|---|
+| R1 | 路径归一 | 去 `@` 前缀、展开 `~`、Unicode 空格（U+00A0 / U+202F 等）归一 | 同；自行实现约 20 行 |
+| R2 | 图片 | 探测 JPEG/PNG/GIF/WebP/BMP，返回 image 块 + 尺寸说明；模型不支持图片时给 note | 复用 `detectSupportedImageMimeTypeFromFile` + `resizeImage` |
+| R3 | 二进制 | 无 NUL 检查，按文本兜底 | 收紧：含 NUL 字节 → 拒绝并提示用 bash |
+| R4 | 截断 | 2000 行 / 50KB 头部截断，附 `[Showing lines A-B of N. Use offset=X to continue.]` | 复用 `truncateHead`，文案保持同款 |
+| R5 | 首行超限 | 提示 `Use bash: sed -n 'Np' …` | 显示带锚点的占位行（仍可整行替换），提示同款 |
+| R6 | offset 越界 | `Offset N is beyond end of file (M lines total)` | 同款 |
+| R7 | 空文件 | 返回空字符串 | 返回一个空锚点行，可直接编辑 |
+| R8 | 大文件 | 流式读取，按上限截断 | 100MB / 135 万行硬上限，超出报错 |
+| R9 | BOM / 编码 | `splitBom`；UTF-8 宽容解码（非法字节 → U+FFFD） | BOM 剥离；读容忍 U+FFFD，写拒绝 |
+| R10 | 目录 / 不存在 / 无权限 | `access` 后给可读错误 | 同款文案 |
+| R11 | 1-indexed offset | `startLine = offset - 1` | 同，并额外接受锚点 |
+| R12 | `outputSchema` | 声明 text / image 联合类型 | 声明 `Type.String()`，保证 codemode 的 `tools.read()` 可用 |
+
+### 13.2 edit：必须复刻
+
+| # | 行为 | 内置做法 | 我们的做法 |
+|---|---|---|---|
+| E1 | 参数宽容 | `edits` 可能是 JSON 字符串 / 单对象 / 旧版顶层 `oldText`+`newText` | 同款 `prepareArguments`（见 §3.3） |
+| E2 | 队列 | 整个操作包在 `withFileMutationQueue(abs)` | 同 |
+| E3 | abort | 不在监听器里 reject，逐个 `await` 后检查 `signal.aborted` | 同（见 §4.4 第 7 条） |
+| E4 | 权限预检 | `access(R_OK \| W_OK)` | 同 |
+| E5 | diff 先算 | 写前生成 diff，避免写成功但 diff 失败 | 同 |
+| E6 | 无变化 | 抛 `No changes made to <path>` | `E_NOOP`，并计入循环检测 |
+| E7 | 路径归一 | 同 R1 | 同 |
+| E8 | 约束采样 | `constrainedSampling: { type: "json_schema", strict: "prefer" }` | 同 |
+| E9 | 写回保真 | 匹配在 LF 归一化空间，回贴原文，未触碰行字节不变 | 逐行终止符模型（§4.5）达成同一目标 |
+| E10 | 渲染 | 自带 diff 渲染器 | v1 用默认渲染，v2 再补 |
+
+### 13.3 有意的偏离
+
+| 偏离 | 内置 | 我们 | 理由 |
+|---|---|---|---|
+| 寻址方式 | `oldText` 精确 / 模糊匹配，要求唯一 | 锚点 | 项目前提 |
+| 模糊匹配 | NFKC + 去尾空白 + 智能引号 / 破折号归一 | **不做** | 模糊会静默落到"相似行"，与"绝不改错行"冲突 |
+| 非法 UTF-8 | 读写都用 U+FFFD 兜底 | 读容忍、写拒绝 | 写回会不可逆损坏字节 |
+| 行数口径 | `split("\n")`，尾部空行算一行 | 尾部换行不算一行 | 与 grep / 编辑器一致 |
+| 二进制 | 按文本兜底返回 | 含 NUL 直接拒绝 | 把乱码塞进上下文比报错贵 |
+
+### 13.4 复用的公开 API
+
+`withFileMutationQueue`、`truncateHead`、`DEFAULT_MAX_LINES`、`DEFAULT_MAX_BYTES`、`formatSize`、`detectSupportedImageMimeTypeFromFile`、`resizeImage`、`formatDimensionNote`、`generateDiffString`、`generateUnifiedPatch`、`StringEnum`。
+
+不引用 `dist/core/tools/path-utils.js` 等内部模块：路径归一自己写，避免与私有实现耦合。
+
+### 13.5 审计得出的两条硬结论
+
+1. **参数宽容不是可选项**。内置源码注释直接点名 Opus 4.6 / GLM-5.1 会把 `edits` 发成 JSON 字符串。不做这一层，插件对这类模型直接不可用，而且失败现象是"参数校验错误"，看起来像我们的 bug。
+2. **abort 与文件队列的交互是正确性问题**。在 abort 监听器里 reject 会让 `withFileMutationQueue` 在文件操作仍在飞行时释放，另一个工具（内置 `write` 或另一个 `edit`）立刻进来改同一个文件，产生丢失更新。内置特意留了注释说明，照抄。
