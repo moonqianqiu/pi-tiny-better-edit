@@ -116,21 +116,32 @@ So: if your model never re-reads and never misses, the built-in is 596 tokens ch
 
 ## Measured on a real model
 
-Four tasks, three runs each, pi 1.8.0 with `read`/`edit` as the only tools, counting every prompt token the model actually received:
+Five tasks, five runs each, pi 1.8.0 with `read`/`edit` as the only tools, counting every prompt token the model actually received (`input + cacheRead`, because this gateway's prefix caching reports hits erratically). Median of the five runs:
 
-| task | built-in | this plugin |
-|---|---:|---:|
-| one line, 22-line file | **4,740** | 5,093 |
-| one line, 96-line file | **5,776** | 6,574 |
-| rename a symbol across the file | 8,829 (3.0 tool calls) | **5,984** (2.0) |
-| delete one line | **4,654** | 4,949 |
-| total, all 12 runs correct | 23,999 | **22,600** |
+| task | built-in | this plugin | |
+|---|---:|---:|---|
+| one line, 22-line file | **4,747** | 5,068 | +321 |
+| one line, 96-line file | **5,754** | 6,772 | +1,018 |
+| rename a symbol across the file | 8,161 (3 calls) | **6,095** (2) | **−2,066** |
+| delete one line | **4,687** | 4,959 | +272 |
+| **target line changed after the read** | 18,265 (6 calls, 3/5 correct) | **9,381** (3 calls, 5/5) | **−8,884** |
+| total | 41,614 | **32,275** | **−9,339 (−22%)** |
 
-The shape of that table is the whole trade: a single small edit costs a few hundred tokens more, because every row of the read stays in context and is re-sent on each turn. A change that needs more than one call costs a thousand less, because the model stops needing a second look.
+The shape is the whole trade. A single small edit costs a few hundred tokens more, because every row of the read stays in context and is re-sent on each turn. Changes that need more than one call, or that happen after the file moved, cost a thousand to nine thousand less.
 
-The plugin's per-run spread is visibly tighter (4,830–4,892 on the 22-line task where the built-in ranged 4,452–4,533): the model is choosing between the same two calls every time instead of composing exact old text.
+The last row is the design in one task. The harness reads the file through the model, then rewrites the target line just before the model's first edit, so both modes act on a file that no longer matches what they saw. The built-in can only say:
 
-Caveats, stated plainly: n=3 per cell, one small model (`sensenova-6.8-flash-lite` behind a local gateway), 22- and 96-line files. Only the rename difference is outside the noise. `npm run ab` reproduces it with your own `.testkey`.
+> `Could not find the exact text in cart.ts. The old text must match exactly including all whitespace and newlines.`
+
+No location, no current content — so the model guesses offsets (one run guessed 150 in a 100-line file), re-reads, and in the worst run spent 16 calls and 85,210 tokens without finishing. Here the same mistake costs one retry, because `E_STALE` prints the rows that changed along with their fresh anchors:
+
+```
+E_STALE: the line at 32k changed since you read it.
+Retry with the fresh anchor printed below; no re-read is needed.
+ pd7│  const fee = 4;
+```
+
+Caveats, stated plainly: n=5 per cell, one small model (`sensenova-6.8-flash-lite` behind a local gateway), 22- and 96-line files. The per-run spread is wide in the last row (built-in 12,657–85,210; plugin 9,212–10,195), so the totals above are medians, not means. `npm run ab` reproduces it with your own `.testkey`; `--runs`, `--task`, `--mode` narrow it down.
 
 ## What this deliberately does not do
 
@@ -141,11 +152,11 @@ No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`wri
 ```sh
 npm run check      # tsc --noEmit + node --test test/*.test.mjs
 npm run audit      # token table, real tokenizer, real tool runs
-npm run ab         # real model, both modes, 3 runs per task
+npm run ab         # real model, both modes, 5 runs per task
 npm run e2e        # real pi, scripted model: read → edit, stale repair, chained edit
 ```
 
-`npm run e2e` needs the pi binary in `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip. `npm run ab` needs `.testkey` with `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (gitignored) and spends real tokens. `scripts/measure-tokens.mjs` is the older chars/4 estimate, kept only to show how wrong that estimator is.
+`npm run e2e` needs the pi binary in `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip. `npm run ab` needs `.testkey` with `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (gitignored) and spends real tokens. `scripts/stale.ts` is the A/B-only extension that fakes the concurrent edit. `scripts/measure-tokens.mjs` is the older chars/4 estimate, kept only to show how wrong that estimator is.
 
 `docs/design.md` holds the full design: the protocol, the correctness model, the audit of pi 1.8.0's built-ins, and why each token is in the prompt.
 

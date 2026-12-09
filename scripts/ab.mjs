@@ -1,8 +1,8 @@
 // Real-model A/B: the same tasks, run by pi with the built-in read/edit and with
 // this extension, measuring what the provider actually billed.
 //
-//   node scripts/ab.mjs            # 3 runs per task per mode
-//   node scripts/ab.mjs --runs 5
+//   node scripts/ab.mjs            # 5 runs per task per mode
+//   node scripts/ab.mjs --runs 3   # override
 //
 // Credentials come from .testkey (LLM_BASE_URL / LLM_API_KEY / LLM_MODEL), which
 // is gitignored. The key is never printed.
@@ -14,9 +14,13 @@ import { join, resolve } from "node:path";
 const ROOT = resolve(import.meta.dirname, "..");
 const PI = process.env.PI_BIN ?? join(ROOT, "pi", process.platform === "win32" ? "pi.exe" : "pi");
 const EXT = join(ROOT, "index.ts");
+// Plays "the file changed between your read and your edit"; see scripts/stale.ts.
+const STALE = join(ROOT, "scripts", "stale.ts");
 
 const args = process.argv.slice(2);
-const RUNS = Number(args[args.indexOf("--runs") + 1]) || 3;
+const RUNS = Number(args[args.indexOf("--runs") + 1]) || 5;
+const ONLY = args.includes("--task") ? args[args.indexOf("--task") + 1] : "";
+const MODE = args.includes("--mode") ? args[args.indexOf("--mode") + 1] : "";
 const TIMEOUT_MS = 180_000;
 
 const env = Object.fromEntries(
@@ -69,6 +73,15 @@ const BIG = Array.from({ length: 12 }, (_, index) =>
 	].join("\n"),
 ).join("\n");
 
+// A 96-line file plus one unique line near the end: far enough down that a
+// re-read is expensive, unique enough that an exact-text edit has one target.
+const MID = `${BIG}
+export function settle(value: number): number {
+  const fee = 3;
+  return value - fee;
+}
+`;
+
 const tasks = [
 	{
 		name: "one line, 22-line file",
@@ -79,8 +92,12 @@ const tasks = [
 	{
 		name: "one line, 96-line file",
 		files: { "cart.ts": BIG },
-		prompt: "In cart.ts, in stage5 only, make the clamp 200 instead of 100.",
-		expect: (text) => text.includes("  if (scaled > 200) {") && (text.match(/scaled > 100/g) ?? []).length === 11,
+		prompt:
+			"In cart.ts, in stage5 only, change the comparison `if (scaled > 100) {` to `if (scaled > 200) {`. Leave `return 100;` and every other stage untouched.",
+		expect: (text) =>
+			(text.match(/  if \(scaled > 200\) \{/g) ?? []).length === 1 &&
+			(text.match(/scaled > 100/g) ?? []).length === 11 &&
+			(text.match(/return 100;/g) ?? []).length === 12,
 	},
 	{
 		name: "rename across the file",
@@ -93,6 +110,15 @@ const tasks = [
 		files: { "cart.ts": CODE },
 		prompt: "In cart.ts remove the line `  let sum = 0;` and nothing else.",
 		expect: (text) => !/let sum = 0;/.test(text) && text.includes("let best"),
+	},
+	{
+		name: "target changed after read",
+		files: { "cart.ts": MID },
+		prompt: "In cart.ts change `const fee = 3;` to `const fee = 5;`.",
+		// Fires before the first edit executes: by then the model has already read
+		// the old text, so both modes have to recover from a file they cannot trust.
+		inject: { find: "const fee = 3;", replace: "const fee = 4;" },
+		expect: (text) => (text.match(/const fee = 5;/g) ?? []).length === 1 && !/const fee = [34];/.test(text),
 	},
 ];
 // ------------------------------------------------------------------- plumbing
@@ -114,7 +140,7 @@ await writeFile(
 	"utf-8",
 );
 
-function run(file, { plugin, prompt }) {
+function run(file, { plugin, prompt, inject, expect }) {
 	const dir = join(root, `run-${Math.random().toString(36).slice(2)}`);
 	return (async () => {
 		await mkdir(dir, { recursive: true });
@@ -130,12 +156,17 @@ function run(file, { plugin, prompt }) {
 			"--tools",
 			"read,edit",
 			...(plugin ? ["-e", EXT] : []),
+			...(inject ? ["-e", STALE] : []),
 			"--print",
 			prompt,
 		];
 		const child = spawn(PI, cli, {
 			cwd: dir,
-			env: { ...process.env, LLM_API_KEY: env.LLM_API_KEY },
+			env: {
+				...process.env,
+				LLM_API_KEY: env.LLM_API_KEY,
+				...(inject ? { STALE_FIND: inject.find, STALE_REPLACE: inject.replace } : {}),
+			},
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		let out = "";
@@ -178,20 +209,62 @@ function run(file, { plugin, prompt }) {
 		}
 
 		const text = await readFile(join(dir, "cart.ts"), "utf-8").catch(() => "");
-		await rm(dir, { recursive: true, force: true });
-		return { code, input, cached, output, calls, errors, ok: text !== "" && text.length > 0, text, stderr: err };
+		const passed = text !== "" && Boolean(expect?.(text));
+		// AB_DEBUG=1 dumps every run; AB_DEBUG=outliers only the ones that failed
+		// or took more calls than they should. Kept dirs are named in the log.
+		const debug = process.env.AB_DEBUG;
+		const dump = debug === "outliers" ? calls > 2 || !passed : Boolean(debug);
+		if (dump) {
+			console.log(`--- ${dir}`);
+			for (const line of out.split("\n")) {
+				if (!line.startsWith("{")) continue;
+				try {
+					const event = JSON.parse(line);
+					if (event.type === "message_end" && event.message?.role === "assistant") {
+						const content = event.message.content ?? [];
+						for (const part of content) {
+							if (part.type === "text") console.log("TEXT:", part.text);
+							if (part.type === "toolCall") console.log("CALL:", JSON.stringify(part.arguments).slice(0, 400));
+						}
+					}
+					if (event.type === "message_end" && event.message?.role === "toolResult") {
+						console.log("RESULT:", JSON.stringify(event.message.content).slice(0, 500));
+					}
+				} catch {}
+			}
+			console.log("FINAL:", JSON.stringify(text.slice(-200)));
+		} else {
+			await rm(dir, { recursive: true, force: true });
+		}
+		return { code, input, cached, output, calls, errors, ok: text !== "", passed, text, stderr: err };
 	})();
+}
+
+// What a failed run actually changed, so the next failure explains itself
+// instead of inviting a guess: the first differing line of before/after.
+function firstMismatch(before, after) {
+	const left = before.split("\n");
+	const right = after.split("\n");
+	for (let i = 0; i < Math.max(left.length, right.length); i++) {
+		if (left[i] !== right[i]) {
+			return `line ${i + 1}\n    before: ${JSON.stringify(left[i] ?? "<eof>")}\n    after:  ${JSON.stringify(right[i] ?? "<eof>")}`;
+		}
+	}
+	return "contents identical";
 }
 
 const results = [];
 for (const task of tasks) {
+	if (ONLY && !task.name.includes(ONLY)) continue;
 	for (const mode of ["builtin", "plugin"]) {
+		if (MODE && mode !== MODE) continue;
 		const runs = [];
 		for (let i = 0; i < RUNS; i++) {
-			const result = await run(task.files["cart.ts"], { plugin: mode === "plugin", prompt: task.prompt });
-			const passed = result.ok && task.expect(result.text);
+			const result = await run(task.files["cart.ts"], { plugin: mode === "plugin", prompt: task.prompt, inject: task.inject, expect: task.expect });
+			const passed = result.passed;
 			runs.push({ ...result, passed });
 			process.stdout.write(`${task.name} / ${mode} / run ${i + 1}: ${passed ? "ok" : "FAIL"} ${result.input}/${result.output} tok, ${result.calls} calls\n`);
+			if (!passed) process.stdout.write(`  ${firstMismatch(task.files["cart.ts"], result.text)}\n`);
 		}
 		results.push({ task: task.name, mode, runs });
 	}
@@ -212,13 +285,15 @@ for (const row of results) {
 	totals[row.mode].input += input;
 	totals[row.mode].output += output;
 	totals[row.mode].pass += pass;
-	console.log(`${row.task.padEnd(25)} ${row.mode.padEnd(8)} ${fmt(input).padStart(6)}  ${fmt(output).padStart(7)}  ${calls.toFixed(1).padStart(6)}   ${pass}/${RUNS}`);
+	console.log(`${row.task.padEnd(25)} ${row.mode.padEnd(8)} ${fmt(input).padStart(6)}  ${fmt(output).padStart(7)}  ${calls.toFixed(1).padStart(6)}   ${pass}/${row.runs.length}`);
 }
 
-console.log(`\n## totals over ${tasks.length} tasks\n`);
+console.log(`\n## totals over ${results.length / 2} tasks\n`);
 for (const mode of ["builtin", "plugin"]) {
 	const total = totals[mode].input + totals[mode].output;
-	console.log(`${mode.padEnd(8)} ${fmt(total).padStart(7)} tok   (input ${fmt(totals[mode].input)}, output ${fmt(totals[mode].output)})   ${totals[mode].pass}/${tasks.length * RUNS} passed`);
+	const rows = results.filter((row) => row.mode === mode);
+	const attempted = rows.reduce((sum, row) => sum + row.runs.length, 0);
+	console.log(`${mode.padEnd(8)} ${fmt(total).padStart(7)} tok   (input ${fmt(totals[mode].input)}, output ${fmt(totals[mode].output)})   ${totals[mode].pass}/${attempted} passed`);
 }
 const delta = totals.plugin.input + totals.plugin.output - (totals.builtin.input + totals.builtin.output);
 console.log(`\nplugin − built-in: ${delta >= 0 ? "+" : ""}${fmt(delta)} tok`);
