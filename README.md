@@ -166,7 +166,11 @@ npm run e2e        # real pi, scripted model: read → edit, stale repair, chain
 
 `npm run e2e` needs the pi binary in `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip. `npm run ab` needs `.testkey` with `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (gitignored) and spends real tokens. `scripts/stale.ts` is the A/B-only extension that fakes the concurrent edit. `scripts/measure-tokens.mjs` is the older chars/4 estimate, kept only to show how wrong that estimator is.
 
-Releases: `npm version patch && npm publish`. `prepublishOnly` runs `npm run check` first, and `files` keeps tests, scripts and docs out of the tarball — the package ships `index.ts`, `src/`, README and LICENSE, which is all pi loads.
+Releases: `npm version patch && npm publish --access public`. `prepublishOnly` runs `npm run check` first, and `files` keeps tests, scripts and docs out of the tarball — the package ships `index.ts`, `src/`, README and LICENSE, which is all pi loads.
+
+`npm login` once (or set `//registry.npmjs.org/:_authToken=...` in `~/.npmrc` for CI), then publish. If your npm account has two-factor auth on writes, `npm publish` asks for the one-time code, or you pass `--otp=123456`.
+
+There is no Actions workflow here: this repository uses SHA-256 object IDs, and GitHub's runners cannot fetch a 64-character ref (`couldn't find remote ref …`). Run `npm run check` locally; the two-process lock test is part of it.
 
 `docs/design.md` holds the full design: the protocol, the correctness model, the audit of pi 1.8.0's built-ins, and why each token is in the prompt.
 
