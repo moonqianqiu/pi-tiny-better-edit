@@ -2,7 +2,7 @@
 
 `read` and `edit` for [pi](https://pi.dev), replaced by an anchor protocol: the model addresses a line by a 3-character hash instead of reproducing the old text, and every refusal comes back with the rows needed to retry.
 
-Both tools cost **514 tokens** of always-on prompt, against 534 for the built-in pair.
+Both tools cost **467 tokens** of always-on prompt, against 454 for the built-in pair.
 
 ```
 a1b2│function total(items) {
@@ -89,13 +89,30 @@ edited src/cart.ts (-1 +1)
 
 ## Cost
 
-```
-read   154 tok   (built-in 170)
-edit   360 tok   (built-in 364)
-total  514 tok   (built-in 534)
+Measured with a real tokenizer (`tiktoken`, o200k) on real tool executions, not character estimates:
+
+| | this plugin | built-in |
+|---|---:|---:|
+| resident prompt (read + edit) | **467** | 454 |
+| `read`, 173-line file | 2,277 | 1,702 |
+| `edit` args, one line | 46 | 54 |
+| `edit` result | 56 (diff with new anchors) | 26 (no information) |
+
+```sh
+npm run audit      # reproduces the table
 ```
 
-`npm run measure` loads the extension exactly as pi does and counts name + description + snippet + guidelines + JSON schema at 4 chars/token — the same estimator used for the comparison table in `docs/design.md`.
+The anchors cost **+3.3 tokens per line read**. What that buys is the round after a mistake:
+
+| one-line edit | this plugin | built-in |
+|---|---:|---:|
+| trusted success, no look back | ≈2,380 | **≈1,780** |
+| then re-read to verify | **≈2,380** | ≈3,480 |
+| target line changed under you | **≈2,460** | ≈3,550 |
+
+(Anchor strings are hashes, so their token counts wobble by a couple; the figures are rounded.)
+
+So: if your model never re-reads and never misses, the built-in is 596 tokens cheaper. One look back per three edits and the anchors pay for themselves about three times over — which is what usually happens, because the built-in's success message is `Successfully replaced 1 block(s).` and its failure message is `Could not find the exact text...`, and neither tells the model anything.
 
 ## What this deliberately does not do
 
@@ -105,11 +122,11 @@ No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`wri
 
 ```sh
 npm run check      # tsc --noEmit + node --test test/*.test.mjs
-npm run measure    # resident prompt cost
+npm run audit      # token table, real tokenizer, real tool runs
 npm run e2e        # real pi, scripted model: read → edit, stale repair, chained edit
 ```
 
-`npm run e2e` needs the pi binary in `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip.
+`npm run e2e` needs the pi binary in `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip. `scripts/measure-tokens.mjs` is the older chars/4 estimate, kept only to show how wrong that estimator is.
 
 `docs/design.md` holds the full design: the protocol, the correctness model, the audit of pi 1.8.0's built-ins, and why each token is in the prompt.
 

@@ -34,7 +34,7 @@ const toolCall = (name, args) => ({
 });
 
 /** `a1b2│body`, with an optional diff prefix or leading space, as read and edit print it. */
-const ROW = /^\s*(?:[+-] )?([0-9A-Za-z]{3})\u2502(.*)$/;
+const ROW = /^\s*(?:[+-] )?([0-9a-hjkmnp-tv-z]{3})\u2502(.*)$/;
 
 function rows(text) {
 	return String(text)

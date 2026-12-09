@@ -23,20 +23,20 @@ export const READ_SNIPPET = "Read a file as HASH\u2502content rows that edit can
 export const READ_GUIDELINES: string[] = [];
 
 export const EDIT_DESCRIPTION = [
-	"Edit a file using anchors served by `read`.",
-	"Each edit replaces lines `from`..`to` (inclusive, `to` defaults to `from`) with `text`;",
-	"an empty `text` deletes them, and `at` inserts before or after instead.",
-	"Every edit is checked against the file as you read it: all apply, or nothing is written.",
-	"Success returns a diff whose rows carry fresh anchors, so no re-read is needed.",
+	"Replace lines `from`..`to` with `text` (inclusive; `to` defaults to `from`; empty `text` deletes).",
+	"`at` inserts beside the range instead.",
+	"Anchors come from `read`.",
+	"All edits are checked against the file as you read it: all apply, or none written.",
+	"The reply is a diff whose rows carry fresh anchors, so no re-read is needed.",
 ].join(" ");
 
-export const EDIT_EXAMPLE = '{"path":"src/a.ts","edits":[{"from":"kQ9m","to":"kQ9m","text":"  return 1;"}]}';
+export const EDIT_EXAMPLE = '{"path":"a.ts","edits":[{"from":"k9bf","text":"  return 1;"}]}';
 
 export const EDIT_SNIPPET = "Edit a file by anchor, without reproducing the old text";
 
 export const EDIT_GUIDELINES: string[] = [
-	"edit: copy anchors only from `read` rows of the same file; a refused anchor comes back with the current line and a fresh anchor to retry with.",
-	"edit: an edit that changes nothing is a no-op, not something to send again.",
+	"edit: use anchors only from this file's own `read` rows.",
+	"edit: content that is already there is a no-op, not something to resend.",
 ];
 
 export const readSchema = Type.Object({

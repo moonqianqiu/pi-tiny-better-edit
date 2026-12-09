@@ -36,7 +36,7 @@ function rowsOf(result) {
 	return text
 		.split("\n")
 		.map((row) => row.replace(/^[+-] /, "").trimStart())
-		.filter((row) => /^[0-9A-Za-z]{3}\u2502/.test(row));
+		.filter((row) => /^[0-9a-hjkmnp-tv-z]{3}\u2502/.test(row));
 }
 
 function anchorOf(row) {

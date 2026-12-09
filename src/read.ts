@@ -14,7 +14,7 @@ import { ToolError } from "./errors.ts";
 import { renderHelp } from "./help.ts";
 import { displayPath, resolvePath } from "./paths.ts";
 import { READ_DESCRIPTION, READ_GUIDELINES, READ_SNIPPET, readSchema } from "./prompt.ts";
-import { buildAnchorRows, renderRow } from "./protocol.ts";
+import { buildAnchorRows, normalizeAnchor, renderRow } from "./protocol.ts";
 import type { SnapshotStore } from "./snapshot.ts";
 
 export const MAX_LINES = 2000;
@@ -78,7 +78,8 @@ export async function readFileAsRows(
 
 	let start = 0;
 	if (typeof offset === "string") {
-		const anchor = offset.includes("\u2502") ? offset.slice(0, offset.indexOf("\u2502")) : offset;
+		const raw = offset.includes("\u2502") ? offset.slice(0, offset.indexOf("\u2502")) : offset;
+		const anchor = normalizeAnchor(raw);
 		const row = rows.find((candidate) => candidate.tag === anchor);
 		if (!row) throw new ToolError("E_UNKNOWN", `${anchor} is not an anchor of ${display}.`);
 		start = row.index;

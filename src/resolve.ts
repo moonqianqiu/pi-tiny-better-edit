@@ -9,7 +9,7 @@
 
 import type { Line } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
-import { type AnchorRow, buildAnchorRows, renderRow } from "./protocol.ts";
+import { type AnchorRow, buildAnchorRows, normalizeAnchor, renderRow } from "./protocol.ts";
 import type { FileSnapshot, SnapshotStore } from "./snapshot.ts";
 
 export interface ResolvedAnchor {
@@ -46,9 +46,10 @@ function refuse(
 export function resolveAnchor(
 	snapshot: FileSnapshot,
 	current: Line[],
-	tag: string,
+	rawTag: string,
 	store: SnapshotStore,
 ): ResolvedAnchor {
+	const tag = normalizeAnchor(rawTag);
 	const row = snapshot.tags.get(tag);
 	if (!row) {
 		const foreign = store.findForeign(tag, snapshot.abs);

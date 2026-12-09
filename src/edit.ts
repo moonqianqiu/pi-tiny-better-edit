@@ -13,6 +13,7 @@ import { ToolError, renderUnknown } from "./errors.ts";
 import { displayPath, resolvePath } from "./paths.ts";
 import { EDIT_DESCRIPTION, EDIT_EXAMPLE, EDIT_GUIDELINES, EDIT_SNIPPET, editSchema } from "./prompt.ts";
 import { renderHelp } from "./help.ts";
+import { COPIED_ROW_PATTERN } from "./protocol.ts";
 import { resolveAnchor } from "./resolve.ts";
 import { digestOf, type SnapshotStore } from "./snapshot.ts";
 
@@ -79,12 +80,10 @@ function loopKey(edits: EditItem[]): string {
 }
 
 /** A copied row starts with `tag│`; writing that back would store the anchor as content. */
-const COPIED_ROW = /^[0-9A-Za-z]{3}\u2502/;
-
 function assertNoRowsPasted(items: EditItem[]): void {
 	for (const item of items) {
 		if (item.text === undefined) continue;
-		const offender = item.text.split("\n").find((line) => COPIED_ROW.test(line));
+		const offender = item.text.split("\n").find((line) => COPIED_ROW_PATTERN.test(line.trimStart()));
 		if (offender) {
 			throw new ToolError("E_BAD_SHAPE", "`text` still carries a `tag\u2502` prefix.", {
 				next: "Send only the content after \u2502, without the anchor.",

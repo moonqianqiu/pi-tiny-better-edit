@@ -1,17 +1,23 @@
 /**
  * Anchor protocol.
  *
- * An anchor is 3 base62 characters derived from a line's content and its
- * occurrence index among identical lines. That makes duplicates addressable
+ * An anchor is 3 lowercase base32 characters derived from a line's content and
+ * its occurrence index among identical lines. That makes duplicates addressable
  * without a persisted allocation table, keeps anchors stable when unrelated
  * lines move, and makes a typo land on "no such anchor" instead of a neighbour.
+ *
+ * Why this alphabet: measured with a real tokenizer (o200k), a 3-character
+ * base32 anchor costs 1.15 tokens and usually merges into one, while base62
+ * costs 2.21 - mixed case defeats the merges. The alphabet also drops the
+ * glyphs models misread: i, l, o, u.
  */
 
 import type { Line } from "./bytes.ts";
 
-const ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-export const ANCHOR_SPACE = ALPHABET.length ** 3; // 238,328
+const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+export const ANCHOR_SPACE = ALPHABET.length ** 3; // 32,768
 export const ANCHOR_LENGTH = 3;
+const ANCHOR_PATTERN = new RegExp(`^[${ALPHABET}]{${ANCHOR_LENGTH}}$`);
 export const SEP = "\u2502"; // │
 
 export interface AnchorRow {
@@ -50,7 +56,12 @@ export function encodeAnchor(value: number): string {
 }
 
 export function isAnchor(value: unknown): value is string {
-	return typeof value === "string" && new RegExp(`^[0-9A-Za-z]{${ANCHOR_LENGTH}}$`).test(value);
+	return typeof value === "string" && ANCHOR_PATTERN.test(value);
+}
+
+/** Anchors are lowercase on the way out; a shouted one still resolves. */
+export function normalizeAnchor(value: string): string {
+	return value.trim().toLowerCase();
 }
 
 /**
@@ -94,6 +105,9 @@ export function byTag(rows: AnchorRow[]): Map<string, AnchorRow> {
 	for (const row of rows) map.set(row.tag, row);
 	return map;
 }
+
+/** A line that still carries a `tag│` prefix, i.e. a row copied instead of its content. */
+export const COPIED_ROW_PATTERN = new RegExp(`^[${ALPHABET}]{${ANCHOR_LENGTH}}\u2502`);
 
 /** A served row, as the model sees it. */
 export function renderRow(row: AnchorRow, text: string): string {

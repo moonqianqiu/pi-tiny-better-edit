@@ -34,14 +34,15 @@ Returns \`<path> · <n> lines\` then one row per line:
 - Success returns a diff: \`-\` rows are dead anchors, \`+\` and context rows are live.
 
     edited src/cart.ts (-1 +1)
-    - kQ9m│  let sum = 0;
-    + w4kQ│  let sum = items.reduce((a, b) => a + b.price, 0);
-      d2xX│}
+    - k9bf│  let sum = 0;
+    + w4kq│  let sum = items.reduce((a, b) => a + b.price, 0);
+      d2xx│}
 
 ## Anchors
 
-    anchor = 3 base62 chars = H(line content, occurrence index among identical lines)
+    anchor = 3 lowercase base32 chars = H(line content, occurrence index among identical lines)
 
+- Lowercase \`0-9 a-z\` minus \`i l o u\`; case is ignored on input.
 - Identical lines get different anchors, so every \`}\` is addressable.
 - An unchanged line keeps its anchor when other lines move; the edit rebases silently.
 - A changed line fails closed: the error carries the current row and a fresh anchor.

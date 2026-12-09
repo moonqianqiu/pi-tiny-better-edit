@@ -35,7 +35,7 @@ const rowsOf = (result) =>
 		.join("\n")
 		.split("\n")
 		.map((row) => row.replace(/^[+-] /, ""))
-		.filter((row) => /^[0-9A-Za-z]{3}\u2502/.test(row));
+		.filter((row) => /^[0-9a-hjkmnp-tv-z]{3}\u2502/.test(row));
 const anchorOf = (row) => row.slice(0, 3);
 
 test("a classic-Mac file splits on CR and keeps CR", async () => {
