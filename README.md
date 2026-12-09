@@ -114,6 +114,22 @@ The anchors cost **+3.3 tokens per line read**. What that buys is the round afte
 
 So: if your model never re-reads and never misses, the built-in is 596 tokens cheaper. One look back per three edits and the anchors pay for themselves about three times over — which is what usually happens, because the built-in's success message is `Successfully replaced 1 block(s).` and its failure message is `Could not find the exact text...`, and neither tells the model anything.
 
+## Measured on a real model
+
+Four tasks, three runs each, pi 1.8.0 with `read`/`edit` as the only tools, counting every prompt token the model actually received:
+
+| task | built-in | this plugin |
+|---|---:|---:|
+| one line, 22-line file | **4,740** | 5,093 |
+| one line, 96-line file | **5,776** | 6,574 |
+| rename a symbol across the file | 8,829 (3.0 tool calls) | **5,984** (2.0) |
+| delete one line | **4,654** | 4,949 |
+| total, all 12 runs correct | 23,999 | **22,600** |
+
+The shape of that table is the whole trade: a single small edit costs a few hundred tokens more, because every row of the read stays in context and is re-sent on each turn. A change that needs more than one call costs a thousand less, because the model stops needing a second look.
+
+Caveats, stated plainly: n=3 per cell, one small model (`sensenova-6.8-flash-lite` behind a local gateway), 22- and 96-line files. Only the rename difference is outside the noise. `npm run ab` reproduces it with your own `.testkey`.
+
 ## What this deliberately does not do
 
 No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`write` takeover, no copy/move/outline tools, no line-ending configuration. Anchors live in process memory: a restart means reading again, which the context loss already requires.
@@ -123,10 +139,11 @@ No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`wri
 ```sh
 npm run check      # tsc --noEmit + node --test test/*.test.mjs
 npm run audit      # token table, real tokenizer, real tool runs
+npm run ab         # real model, both modes, 3 runs per task
 npm run e2e        # real pi, scripted model: read → edit, stale repair, chained edit
 ```
 
-`npm run e2e` needs the pi binary in `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip. `scripts/measure-tokens.mjs` is the older chars/4 estimate, kept only to show how wrong that estimator is.
+`npm run e2e` needs the pi binary in `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip. `npm run ab` needs `.testkey` with `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (gitignored) and spends real tokens. `scripts/measure-tokens.mjs` is the older chars/4 estimate, kept only to show how wrong that estimator is.
 
 `docs/design.md` holds the full design: the protocol, the correctness model, the audit of pi 1.8.0's built-ins, and why each token is in the prompt.
 
