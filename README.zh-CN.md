@@ -1,5 +1,9 @@
 # pi-tiny-better-edit
 
+[![ci](https://github.com/moonqianqiu/pi-tiny-better-edit/actions/workflows/ci.yml/badge.svg)](https://github.com/moonqianqiu/pi-tiny-better-edit/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/pi-tiny-better-edit)](https://www.npmjs.com/package/pi-tiny-better-edit)
+[![license](https://img.shields.io/npm/l/pi-tiny-better-edit)](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/LICENSE)
+
 给 [pi](https://pi.dev) 的 `read` 与 `edit`，换成锚点协议：模型用 3 个字符的哈希定位一行，不再复述旧文本；每一次拒绝都连同重试所需的行一起返回。
 
 两个工具的常驻提示词合计 **475 token**，内置的一对是 454。
@@ -122,6 +126,7 @@ edited src/cart.ts (-1 +1)
 ## 延伸阅读
 
 - [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md) — 测量方法与全部保留意见
+- [CHANGELOG.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/CHANGELOG.md) — 逐版本变更
 - [docs/design.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md) — 协议、正确性模型、每个 token 为什么在提示词里
 - [docs/development.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/development.md) — 脚本、CI 与发布
 

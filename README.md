@@ -1,5 +1,9 @@
 # pi-tiny-better-edit
 
+[![ci](https://github.com/moonqianqiu/pi-tiny-better-edit/actions/workflows/ci.yml/badge.svg)](https://github.com/moonqianqiu/pi-tiny-better-edit/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/pi-tiny-better-edit)](https://www.npmjs.com/package/pi-tiny-better-edit)
+[![license](https://img.shields.io/npm/l/pi-tiny-better-edit)](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/LICENSE)
+
 `read` and `edit` for [pi](https://pi.dev), replaced by an anchor protocol: the model addresses a line by a 3-character hash instead of reproducing its old text, and every refusal comes back with the rows needed to retry.
 
 Both tools cost **475 tokens** of always-on prompt, against 454 for the built-in pair.
@@ -122,6 +126,7 @@ No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`wri
 ## Further reading
 
 - [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md) — measurement method and every caveat
+- [CHANGELOG.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/CHANGELOG.md) — what changed, version by version
 - [docs/design.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md) — the protocol, the correctness model, and why each token is in the prompt (Chinese)
 - [docs/development.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/development.md) — scripts, CI, and publishing
 
