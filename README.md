@@ -180,6 +180,8 @@ Releases: `npm version patch && npm publish --access public`. `prepublishOnly` r
 
 `npm login` once (or set `//registry.npmjs.org/:_authToken=...` in `~/.npmrc` for CI), then publish. If your npm account has two-factor auth on writes, `npm publish` asks for the one-time code, or you pass `--otp=123456`.
 
+`.github/workflows/publish.yml` publishes on a `v*` tag through npm **trusted publishing** (OIDC + provenance), so no npm token is stored in GitHub. It needs one entry on npmjs.com — the package → Settings → Trusted publishing → GitHub Actions, with organization `moonqianqiu`, repository `pi-tiny-better-edit`, workflow `publish.yml`. Until that entry exists npm refuses the exchange, so the manual `npm publish` above stays the working path. Either way, note your local registry may be a mirror: check with `--registry=https://registry.npmjs.org`.
+
 CI runs on Ubuntu and Windows (`.github/workflows/ci.yml`). It cannot use `actions/checkout`: this repository stores objects as SHA-256, and the runner asks the server for a 64-character commit id, which it will not serve (`couldn't find remote ref …`). The workflow inits the workspace with `git init --object-format=sha256` and fetches the branch by name instead.
 
 `docs/design.md` holds the full design: the protocol, the correctness model, the audit of pi 1.8.0's built-ins, and why each token is in the prompt.
