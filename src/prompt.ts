@@ -36,6 +36,7 @@ export const EDIT_SNIPPET = "Edit a file by anchor, without reproducing the old 
 
 export const EDIT_GUIDELINES: string[] = [
 	"edit: use anchors only from this file's own `read` rows.",
+	"edit: keep replaced lines' indentation.",
 	"edit: content that is already there is a no-op, not something to resend.",
 ];
 

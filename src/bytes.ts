@@ -39,10 +39,14 @@ function startsWith(buffer: Buffer, prefix: Buffer): boolean {
 /** UTF-16/32 would be corrupted by an edit, so they are refused up front. */
 export function assertEditableEncoding(buffer: Buffer, path: string): void {
 	if (startsWith(buffer, UTF32_LE) || startsWith(buffer, UTF32_BE)) {
-		throw new ToolError("E_ENCODING", `${path} is UTF-32; editing would corrupt it.`);
+		throw new ToolError("E_ENCODING", `${path} is UTF-32; editing would corrupt it.`, {
+			next: "Convert it to UTF-8 first, then retry.",
+		});
 	}
 	if (startsWith(buffer, UTF16_LE) || startsWith(buffer, UTF16_BE)) {
-		throw new ToolError("E_ENCODING", `${path} is UTF-16; editing would corrupt it.`);
+		throw new ToolError("E_ENCODING", `${path} is UTF-16; editing would corrupt it.`, {
+			next: "Convert it to UTF-8 first, then retry.",
+		});
 	}
 }
 

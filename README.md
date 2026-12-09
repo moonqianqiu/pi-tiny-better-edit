@@ -2,7 +2,7 @@
 
 `read` and `edit` for [pi](https://pi.dev), replaced by an anchor protocol: the model addresses a line by a 3-character hash instead of reproducing the old text, and every refusal comes back with the rows needed to retry.
 
-Both tools cost **467 tokens** of always-on prompt, against 454 for the built-in pair.
+Both tools cost **475 tokens** of always-on prompt, against 454 for the built-in pair.
 
 ```
 a1b2│function total(items) {
@@ -93,7 +93,7 @@ Measured with a real tokenizer (`tiktoken`, o200k) on real tool executions, not 
 
 | | this plugin | built-in |
 |---|---:|---:|
-| resident prompt (read + edit) | **467** | 454 |
+| resident prompt (read + edit) | **475** | 454 |
 | `read`, 173-line file | 2,277 | 1,702 |
 | `edit` args, one line | 46 | 54 |
 | `edit` result | 56 (diff with new anchors) | 26 (no information) |

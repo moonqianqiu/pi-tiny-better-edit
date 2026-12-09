@@ -145,7 +145,9 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 					assertEditableEncoding(buffer, display);
 					const probe = decodeUtf8(buffer.subarray(0, Math.min(buffer.length, 1 << 20)));
 					if (probe.invalid) {
-						throw new ToolError("E_ENCODING", `${display} is not valid UTF-8; an edit would corrupt it.`);
+						throw new ToolError("E_ENCODING", `${display} is not valid UTF-8; an edit would corrupt it.`, {
+							next: "Convert it to UTF-8 first (for example `iconv -f GB18030 -t UTF-8`), then retry.",
+						});
 					}
 
 					const decodedBefore = decodeBytes(buffer);
