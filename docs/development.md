@@ -1,0 +1,82 @@
+# Development
+
+Maintainer notes. If you only want to use the plugin, the [README](../README.md) is the whole story.
+
+## Scripts
+
+```sh
+npm run check      # tsc --noEmit + node --test test/*.test.mjs
+npm run audit      # token table: real tokenizer, real tool runs, no network
+npm run ab         # real model, both modes, 5 runs per task
+npm run e2e        # real pi, scripted model: read → edit, stale repair, chained edit
+```
+
+`npm run check` is what CI runs and what `prepublishOnly` gates on. Tests live in `test/`: `core` (anchors, apply, overlap), `resolve` (rebase, ambiguity, staleness), `tools` (both tools end to end against temp files), `edge` (empty file, no trailing newline, oversized line), `lock` (three processes counting through the lock), `real` (real bytes on a real disk: mixed CRLF/LF, BOM, 2500 lines, PNG, NUL, GBK, indentation drift).
+
+`npm run e2e` needs the pi binary at `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip.
+
+`npm run ab` needs `.testkey` in the repo root (gitignored):
+
+```
+LLM_BASE_URL=...
+LLM_API_KEY=...
+LLM_MODEL=...
+```
+
+`scripts/stale.ts` is the A/B-only extension that fakes the concurrent edit; `scripts/token-audit.mjs` and `scripts/ab.mjs` are the measurement harnesses described in [bench.md](bench.md). `scripts/measure-tokens.mjs` is the older chars/4 estimate, kept only to show how wrong that estimator is.
+
+## Release
+
+```sh
+npm version patch          # bumps package.json and package-lock.json
+git push --follow-tags     # or push the commit, then the tag
+npm publish --access public
+```
+
+`prepublishOnly` runs `npm run check` first, and `files` keeps tests, scripts and docs out of the tarball — the package ships `index.ts`, `src/`, `README.md` and `LICENSE`, which is all pi loads.
+
+`npm login` once (or set `//registry.npmjs.org/:_authToken=...` in `~/.npmrc`), then publish. If your account has two-factor auth on writes, `npm publish` asks for a one-time code, or pass `--otp=123456`.
+
+**Check the real registry, not your mirror.** A machine configured against `registry.npmmirror.com` will report a stale `latest` for minutes, and in bad cases serve a placeholder tarball. Verify with `--registry=https://registry.npmjs.org`.
+
+### Publishing from CI, without a token
+
+`.github/workflows/publish.yml` publishes on a `v*` tag through npm **trusted publishing** (OIDC + `--provenance`), so no npm token is stored in the repository.
+
+It needs one entry on npmjs.com, once: the package → **Settings → Trusted publishing → GitHub Actions**, with
+
+- organization / user `moonqianqiu`
+- repository `pi-tiny-better-edit`
+- workflow filename `publish.yml`
+- **Allow npm publish** checked. (Without it, `npm publish` only creates a *staged* version that needs a human `npm stage approve`.)
+
+Then:
+
+```sh
+git tag v0.1.3 && git push origin v0.1.3
+```
+
+The workflow installs the latest npm — Node 22 ships npm 10, which cannot perform the OIDC exchange — and publishes with provenance.
+
+Until that entry exists, npm refuses the exchange with a 404/401 and the run goes red. The manual `npm publish` path above stays valid either way.
+
+## CI
+
+`ci.yml` runs `npm run check` on Ubuntu and Windows.
+
+It cannot use `actions/checkout`. This repository stores objects as SHA-256, so a commit id is 64 hex characters, and the runner asks the server for a shallow fetch of that id — which the server will not serve (`fatal: couldn't find remote ref <64-char id>`). The workflow therefore builds the workspace by hand:
+
+```sh
+git init --object-format=sha256 .
+git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+git fetch --depth=1 origin "$GITHUB_REF_NAME"
+git checkout --detach FETCH_HEAD
+```
+
+`actions/setup-node@v5` is used because v4 targets Node 20, which GitHub now force-runs on Node 24 and reports as deprecated on every job.
+
+## Repository notes
+
+- `.gitattributes` pins `* text=auto eol=lf`; the byte tests in `test/real.test.mjs` construct their own CRLF fixtures, so they do not depend on checkout settings.
+- `pi/` (a local pi checkout used by `npm run e2e`), `node_modules/`, and `.testkey` are gitignored.
+- `docs/` is not published, so links from `README.md` to `docs/` use absolute GitHub URLs to work on the npm page too.

@@ -1,0 +1,128 @@
+# pi-tiny-better-edit
+
+给 [pi](https://pi.dev) 的 `read` 与 `edit`，换成锚点协议：模型用 3 个字符的哈希定位一行，不再复述旧文本；每一次拒绝都连同重试所需的行一起返回。
+
+两个工具的常驻提示词合计 **475 token**，内置的一对是 454。
+
+```
+y5r│        return 1;
+```
+
+[English](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/README.md) · 中文
+
+## 为什么
+
+编辑里最贵也最脆的一步，是把旧文本一字不差地抄回去：少一个空格就匹配失败，重试还要为同一段文本再付一次钱。锚点只有 3 个字符。当它解析不到时，错误里带着当前那一行和新的锚点，修复是一次往返，不需要重读。
+
+已有六个插件做了这件事，但都在提示词上付了账：常驻 1 190 到 4 779 token，多半花在描述模型很少用到的工具、模式和配置上。这个是精简版——模型可见的那一面保持同样的可靠性，复杂度全部塞进模型看不见的代码里。
+
+## 安装
+
+```sh
+pi install npm:pi-tiny-better-edit
+```
+
+或直接加载本地检出：
+
+```sh
+pi -e ./index.ts
+```
+
+扩展用原来的名字注册 `read` 和 `edit`，覆盖内置工具。
+
+## read
+
+```
+read({ path, offset?, limit?, help? })
+```
+
+```
+src/cart.ts · 42 lines
+k9m│import { price } from "./price";
+w4k│
+d2x│export function total(items) {
+```
+
+- `│` 前的 3 个字符是锚点。不显示行号：锚点就是地址，行移动了也不会失效。
+- `offset` 从 1 开始，也可以直接给一个锚点。
+- 默认上限 2000 行 / 50 KB，超出时给出继续读的提示；单行超过 50 KB 会显示为占位符并保留锚点，仍然可以替换。
+- 图片以附件返回。二进制、目录、UTF-16/32 直接拒绝。
+
+## edit
+
+```
+edit({ path, edits: [{ from, to?, text?, at? }], undo? })
+```
+
+```
+edited src/cart.ts (-1 +1)
+- k9m│  let sum = 0;
++ w4k│  let sum = items.reduce((a, b) => a + b.price, 0);
+  d2x│}
+```
+
+- `from`/`to` 是首尾都包含的锚点；省略 `to` 就是单行。
+- `text` 是用 `\n` 连接的正文；空 `text` 表示删除。`at: "before" | "after"` 表示插入而不是替换。
+- 一次调用里的所有编辑都对「你读到的那一刻」校验，然后自底向上整体生效，否则一个都不写。区间重叠在写入前就被拒绝。
+- 回执里的 diff 带新锚点，所以连着改下一处不必重读。
+- `undo: true` 撤销本会话对该文件的上一次编辑；期间文件变过则拒绝。
+
+## 出问题时
+
+| 发生了什么 | 你会拿到 |
+|---|---|
+| 行移动了，内容没变 | 静默生效 |
+| 行在磁盘上被改过 | `E_STALE` + 当前几行 |
+| 锚点从未发出过 | `E_UNKNOWN` |
+| 锚点属于另一个文件 | `E_FOREIGN` |
+| 重复行现在有歧义 | `E_AMBIG` + 候选 |
+| 区间重叠 | `E_OVERLAP`，一个字都不写 |
+| 内容与原来相同 | `E_NOOP`；连续三次变成 `E_LOOP` |
+| 写入失败 | `E_IO` + `publication: UNKNOWN` |
+| `text` 里还带着 `tag│` 前缀 | `E_BAD_SHAPE` |
+
+`UNKNOWN` 表示这次写可能落了盘、也可能没有，重试前先读一次。`help: true` 按需返回完整手册——长篇解释都放在那里，不问就不花 token。
+
+## 字节
+
+- 换行是逐行保留、从文件里复制的：CRLF 还是 CRLF，LF 还是 LF，混用还是混用。文件末尾没有换行，改完仍然没有。
+- BOM 显示时剥掉，写入时保留。非法 UTF-8 可以读但不能改；UTF-16/32 直接拒绝。
+- 写入走临时文件 + `fsync` + `rename`，并在宿主提供的按文件写入队列里执行。
+
+## 成本
+
+真分词器、真工具调用，不是字符估算：
+
+| | 本插件 | 内置 |
+|---|---:|---:|
+| 常驻提示词（read + edit） | **475** | 454 |
+| `read`，173 行文件 | 2,277 | 1,702 |
+| `edit` 参数，单行 | 46 | 54 |
+
+锚点让每读一行多花 3.3 token；回本点是每三次编辑回读一次。需要多次调用、或者文件在读后被改动的场景，明显更省：五个任务、每个五次，真模型实测中位数 **41,614 → 32,275**。方法、逐任务表和保留意见见 [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md)，用 `npm run audit` 和 `npm run ab` 可复现。
+
+## 缩进漂移
+
+`text` 是原样写入的，所以「文字对、行首空格漏了」这种替换会把文件打平。这时成功回执里会多一行：
+
+```
+! indentation changed on line 12: "    " → ""
+```
+
+只比较 1:1 替换，每次最多 3 条，**只报告、绝不改写**——对工具来说，"本来就该顶格"和"忘了缩进"长得一模一样，所以报出来让人判断。行数变了的重排不比较。
+
+## 并发写入
+
+`withFileMutationQueue` 只在单个 pi 进程内串行；另一个 agent 或你的编辑器可以读到同一版本，然后被静默覆盖。所以每次编辑都在「读 → 解析 → 写」整段持有一把文件锁：锁被占时最多等 3 秒，然后报 `E_IO` + `lock: TIMEOUT` 且一个字不写；超过 15 秒的锁视为持有者已崩溃。细节见 [docs/design.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md)。
+
+## 明确不做的事
+
+不做 MVCC / SQLite 状态，不做 formatter 漂移自动 rebase，不自动重读，不接管 `grep`/`write`，不做 copy/move/outline 工具，不做换行符配置，不自动修缩进。锚点只活在进程内存里：重启就要重读，反正上下文也已经丢了。
+
+## 延伸阅读
+
+- [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md) — 测量方法与全部保留意见
+- [docs/design.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md) — 协议、正确性模型、每个 token 为什么在提示词里
+- [docs/development.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/development.md) — 脚本、CI 与发布
+
+MIT.

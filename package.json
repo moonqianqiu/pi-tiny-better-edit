@@ -1,8 +1,8 @@
 {
   "name": "pi-tiny-better-edit",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
-  "description": "Lean hash-anchored read/edit tools for pi: 3-char anchors, fail-closed recovery, 467 tokens of always-on prompt.",
+  "description": "Lean hash-anchored read/edit tools for pi: 3-char anchors, fail-closed recovery, 475 tokens of always-on prompt.",
   "license": "MIT",
   "author": "moon",
   "repository": {
