@@ -31,6 +31,7 @@ Returns \`<path> · <n> lines\` then one row per line:
 - \`at: "before" | "after"\` inserts next to the range instead of replacing it.
 - Every edit is resolved against the state you read. All of them apply, or none.
 - Overlapping ranges are refused before anything is written.
+- A cross-process lock covers read through write; a second writer waits up to 3s, then \`E_IO\`.
 - Success returns a diff: \`-\` rows are dead anchors, \`+\` and context rows are live.
 
     edited src/cart.ts (-1 +1)
@@ -72,6 +73,14 @@ Returns \`<path> · <n> lines\` then one row per line:
 - BOM is stripped for display and preserved on write.
 - Invalid UTF-8 can be read but not edited.
 - \`text\` is forgiving: a stray trailing CR is dropped, and one trailing newline is ignored.
+
+## Indentation
+
+A 1:1 replacement whose leading whitespace differs from the line it replaces gets a note after the diff:
+
+    ! indentation changed on line 12: "    " → ""
+
+The bytes written are exactly the ones sent; nothing is corrected. Ranges that change the line count are reshapes, and are not compared.
 
 ## undo
 

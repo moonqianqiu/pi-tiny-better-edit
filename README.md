@@ -145,7 +145,7 @@ Caveats, stated plainly: n=5 per cell, one small model (`sensenova-6.8-flash-lit
 
 ## What this deliberately does not do
 
-No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`write` takeover, no copy/move/outline tools, no line-ending configuration. Anchors live in process memory: a restart means reading again, which the context loss already requires.
+No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`write` takeover, no copy/move/outline tools, no line-ending configuration, no automatic indentation repair (reported, never corrected). Anchors live in process memory: a restart means reading again, which the context loss already requires.
 
 ## Concurrent writers
 
@@ -154,6 +154,16 @@ No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`wri
 Every edit therefore holds a lock file for the whole read → resolve → write window. Locks live in the OS temp directory, keyed by a hash of the absolute path, so nothing appears next to your files and every process of this user sees them. A lock older than 15 s is treated as a dead holder and stolen; a busy one makes the edit wait up to 3 s, then fail with `E_IO` and `lock: TIMEOUT`, having written nothing.
 
 `test/lock.test.mjs` runs three processes counting through the lock — read, sleep, write — and asserts the total is exact. Without the lock that test loses updates.
+
+## Indentation drift
+
+`text` is written exactly as sent, so a replacement that keeps the words and drops the leading whitespace unindents the file — and the model has no reason to look again. Success now carries a note:
+
+```
+! indentation changed on line 12: "    " → ""
+```
+
+Only 1:1 replacements are compared, at most 3 notes per reply. A range whose line count changed is a reshape — pulling a statement into an `if` — and its indentation is supposed to move, so it is left alone. Nothing is rewritten: the note is there so the next turn knows, and it costs no prompt tokens.
 
 ## Development
 

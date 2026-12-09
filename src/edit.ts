@@ -13,6 +13,7 @@ import { ToolError, renderUnknown } from "./errors.ts";
 import { displayPath, resolvePath } from "./paths.ts";
 import { EDIT_DESCRIPTION, EDIT_EXAMPLE, EDIT_GUIDELINES, EDIT_SNIPPET, editSchema } from "./prompt.ts";
 import { renderHelp } from "./help.ts";
+import { indentDrift, renderDrift } from "./indent.ts";
 import { withFileLock } from "./lock.ts";
 import { COPIED_ROW_PATTERN } from "./protocol.ts";
 import { resolveAnchor } from "./resolve.ts";
@@ -204,6 +205,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 
 					// Diff first: a write must never succeed and then fail to render.
 					const diff = renderDiff(current, after);
+					const drift = renderDrift(indentDrift(current, ranges));
 
 					aborted();
 					try {
@@ -236,7 +238,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						content: [
 							{
 								type: "text" as const,
-								text: `edited ${display} (-${diff.removed} +${diff.added})\n${diff.text}${eolNote}`,
+								text: `edited ${display} (-${diff.removed} +${diff.added})\n${diff.text}${eolNote}${drift ? `\n${drift}` : ""}`,
 							},
 						],
 						details: {

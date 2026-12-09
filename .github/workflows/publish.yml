@@ -1,0 +1,41 @@
+name: publish
+
+# Publishes on a version tag using npm trusted publishing (OIDC), so no
+# NPM_TOKEN exists anywhere. The npm package must name this workflow file:
+#   npmjs.com -> the package -> Settings -> Trusted publishing -> GitHub Actions
+#     organization: moonqianqiu
+#     repository:   pi-tiny-better-edit
+#     workflow:     publish.yml
+# Until that entry exists, npm refuses the OIDC exchange with a 404/401.
+#
+# The fetch step is the same workaround as ci.yml: a SHA-256 repository will not
+# hand a 64-character commit id to the runner.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: fetch
+        shell: bash
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "refs/tags/${GITHUB_REF_NAME}"
+          git checkout --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      # Node 22 ships npm 10, which cannot do the OIDC exchange.
+      - run: npm install -g npm@latest
+      - run: npm ci
+      - run: npm publish --provenance --access public

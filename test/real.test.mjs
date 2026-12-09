@@ -159,6 +159,40 @@ test("a binary file with a NUL byte is refused, not printed", async () => {
 	}
 });
 
+test("a replacement that loses its indentation is reported, and written as sent", async () => {
+	const ws = await workspace("function a() {\n    if (x) {\n        return 1;\n    }\n}\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const result = await ws.edit({ path: "a.ts", edits: [{ from: rows[2].slice(0, 3), text: "return 2;" }] });
+		assert.match(plain(result), /! indentation changed on line 3: "        " → ""/);
+		// Reported, not corrected: the bytes are exactly what was sent.
+		assert.equal(await ws.text(), "function a() {\n    if (x) {\nreturn 2;\n    }\n}\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("keeping the indentation is silent, and a reshape is not compared", async () => {
+	const ws = await workspace("function a() {\n    if (x) {\n        return 1;\n    }\n}\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+
+		const kept = await ws.edit({ path: "a.ts", edits: [{ from: rows[2].slice(0, 3), text: "        return 2;" }] });
+		assert.doesNotMatch(plain(kept), /indentation changed/);
+
+		// Two lines in, one line out: a reshape, whose indentation is expected to move.
+		const again = rowsOf(await ws.read({ path: "a.ts" }));
+		const reshaped = await ws.edit({
+			path: "a.ts",
+			edits: [{ from: again[1].slice(0, 3), to: again[2].slice(0, 3), text: "    return 3;" }],
+		});
+		assert.doesNotMatch(plain(reshaped), /indentation changed/);
+		assert.equal(await ws.text(), "function a() {\n    return 3;\n    }\n}\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("a GBK file is readable, refused for edit, and told how to fix it", async () => {
 	// "你好\n" in GB18030: valid bytes, invalid UTF-8.
 	const ws = await workspace(Buffer.from([0xc4, 0xe3, 0xba, 0xc3, 0x0a]));
