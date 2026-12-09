@@ -1,0 +1,18 @@
+# Local pi distribution copied in for reference/testing (~130 MB, not source of this repo)
+/pi/
+
+# Node
+node_modules/
+*.log
+npm-debug.log*
+
+# Build / tooling output
+dist/
+coverage/
+tmp/
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/
