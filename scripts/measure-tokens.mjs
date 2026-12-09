@@ -93,3 +93,5 @@ for (const tool of tools) {
 	);
 }
 console.log(`total tok≈${total}  (builtin baseline ${baseline}, delta ${total - baseline >= 0 ? "+" : ""}${total - baseline})`);
+console.log("chars/4 is an estimate and was wrong for this plugin (it said -20, the tokenizer says +13).");
+console.log("Use scripts/token-audit.mjs for the real numbers.");
