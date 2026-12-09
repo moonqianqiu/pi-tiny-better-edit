@@ -170,7 +170,7 @@ Releases: `npm version patch && npm publish --access public`. `prepublishOnly` r
 
 `npm login` once (or set `//registry.npmjs.org/:_authToken=...` in `~/.npmrc` for CI), then publish. If your npm account has two-factor auth on writes, `npm publish` asks for the one-time code, or you pass `--otp=123456`.
 
-There is no Actions workflow here: this repository uses SHA-256 object IDs, and GitHub's runners cannot fetch a 64-character ref (`couldn't find remote ref …`). Run `npm run check` locally; the two-process lock test is part of it.
+CI runs on Ubuntu and Windows (`.github/workflows/ci.yml`). It cannot use `actions/checkout`: this repository stores objects as SHA-256, and the runner asks the server for a 64-character commit id, which it will not serve (`couldn't find remote ref …`). The workflow inits the workspace with `git init --object-format=sha256` and fetches the branch by name instead.
 
 `docs/design.md` holds the full design: the protocol, the correctness model, the audit of pi 1.8.0's built-ins, and why each token is in the prompt.
 
