@@ -7,7 +7,11 @@
   "author": "moon",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kunkun9527/pi-tiny-better-edit.git"
+    "url": "git+https://github.com/moonqianqiu/pi-tiny-better-edit.git"
+  },
+  "homepage": "https://github.com/moonqianqiu/pi-tiny-better-edit#readme",
+  "bugs": {
+    "url": "https://github.com/moonqianqiu/pi-tiny-better-edit/issues"
   },
   "keywords": [
     "pi-package",
@@ -32,7 +36,8 @@
     "measure": "node scripts/measure-tokens.mjs",
     "audit": "node scripts/token-audit.mjs",
     "ab": "node scripts/ab.mjs",
-    "e2e": "node scripts/e2e.mjs"
+    "e2e": "node scripts/e2e.mjs",
+    "prepublishOnly": "npm run check"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=1.0.0",

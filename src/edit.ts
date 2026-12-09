@@ -13,6 +13,7 @@ import { ToolError, renderUnknown } from "./errors.ts";
 import { displayPath, resolvePath } from "./paths.ts";
 import { EDIT_DESCRIPTION, EDIT_EXAMPLE, EDIT_GUIDELINES, EDIT_SNIPPET, editSchema } from "./prompt.ts";
 import { renderHelp } from "./help.ts";
+import { withFileLock } from "./lock.ts";
 import { COPIED_ROW_PATTERN } from "./protocol.ts";
 import { resolveAnchor } from "./resolve.ts";
 import { digestOf, type SnapshotStore } from "./snapshot.ts";
@@ -124,8 +125,12 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 			const display = displayPath(abs, ctx.cwd);
 
 			try {
-				return await withFileMutationQueue(abs, async () => {
-					aborted();
+				// In-process queue first (cheap, ordered), then the file lock, which is
+				// the one other processes can see. Both must cover the whole
+				// read → resolve → write window, not just the write.
+				return await withFileMutationQueue(abs, () =>
+					withFileLock(abs, async () => {
+						aborted();
 					if (params.undo) return await undoLast(abs, display, snapshots, undoRecords);
 
 					const snapshot = snapshots.get(abs);
@@ -240,7 +245,8 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 							publication: "PUBLISHED" as const,
 						},
 					};
-				});
+					}),
+				);
 			} catch (error) {
 				if (error instanceof ToolError) throw error;
 				if (signal?.aborted) throw error;

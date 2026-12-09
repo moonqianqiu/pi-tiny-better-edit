@@ -147,6 +147,14 @@ Caveats, stated plainly: n=5 per cell, one small model (`sensenova-6.8-flash-lit
 
 No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`write` takeover, no copy/move/outline tools, no line-ending configuration. Anchors live in process memory: a restart means reading again, which the context loss already requires.
 
+## Concurrent writers
+
+`withFileMutationQueue` serialises calls inside one pi process; it cannot see a second agent, or your editor, doing the same thing. Two processes can read v1, both pass their stale checks, and the second write silently drops the first — no error anywhere, which is the worst possible outcome.
+
+Every edit therefore holds a lock file for the whole read → resolve → write window. Locks live in the OS temp directory, keyed by a hash of the absolute path, so nothing appears next to your files and every process of this user sees them. A lock older than 15 s is treated as a dead holder and stolen; a busy one makes the edit wait up to 3 s, then fail with `E_IO` and `lock: TIMEOUT`, having written nothing.
+
+`test/lock.test.mjs` runs three processes counting through the lock — read, sleep, write — and asserts the total is exact. Without the lock that test loses updates.
+
 ## Development
 
 ```sh
@@ -157,6 +165,8 @@ npm run e2e        # real pi, scripted model: read → edit, stale repair, chain
 ```
 
 `npm run e2e` needs the pi binary in `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip. `npm run ab` needs `.testkey` with `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (gitignored) and spends real tokens. `scripts/stale.ts` is the A/B-only extension that fakes the concurrent edit. `scripts/measure-tokens.mjs` is the older chars/4 estimate, kept only to show how wrong that estimator is.
+
+Releases: `npm version patch && npm publish`. `prepublishOnly` runs `npm run check` first, and `files` keeps tests, scripts and docs out of the tarball — the package ships `index.ts`, `src/`, README and LICENSE, which is all pi loads.
 
 `docs/design.md` holds the full design: the protocol, the correctness model, the audit of pi 1.8.0's built-ins, and why each token is in the prompt.
 
