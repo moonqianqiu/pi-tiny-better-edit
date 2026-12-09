@@ -1,0 +1,36 @@
+name: ci
+
+# This repository stores objects as SHA-256, and actions/checkout@v4 asks the
+# server for a 64-character commit id, which this server will not serve:
+#
+#   fatal: couldn't find remote ref 68b2e0fe...5a85
+#
+# Fetching the branch by name does work, so the steps below init the workspace in
+# the right object format and fetch the branch instead of the commit.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: fetch
+        shell: bash
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_REF_NAME}"
+          git checkout --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run check
