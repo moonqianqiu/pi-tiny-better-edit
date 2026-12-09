@@ -1,0 +1,81 @@
+/**
+ * The manual. Never in the system prompt; only returned when the model asks
+ * with `help: true`, or when a human runs the extension's slash command.
+ */
+export function renderHelp(): string {
+	return `# pi-tiny-better-edit
+
+## read
+
+    read({ path, offset?, limit?, help? })
+
+Returns \`<path> · <n> lines\` then one row per line:
+
+    a1b2│function total(items) {
+
+- The first 3 characters are the anchor. They are file-scoped and session-scoped.
+- No line numbers: an anchor is the address, so nothing rots when lines shift.
+- \`offset\` is 1-based, and also accepts an anchor to start there.
+- Default cap: 2000 lines or 50KB, whichever comes first, with a continuation hint.
+- A single line over 50KB is shown as a placeholder that keeps its anchor, so it can still be replaced.
+- Empty files return one row with an empty body; edit that anchor to write content.
+- Images come back as attachments. Binary files (NUL byte), directories, and UTF-16/32 are refused.
+- \`help: true\` returns this text.
+
+## edit
+
+    edit({ path, edits: [{ from, to?, text?, at? }], undo? })
+
+- \`from\`/\`to\` are inclusive anchors. \`to\` defaults to \`from\` (one line).
+- \`text\` is file content, lines joined by \`\\n\`. Empty \`text\` deletes the range.
+- \`at: "before" | "after"\` inserts next to the range instead of replacing it.
+- Every edit is resolved against the state you read. All of them apply, or none.
+- Overlapping ranges are refused before anything is written.
+- Success returns a diff: \`-\` rows are dead anchors, \`+\` and context rows are live.
+
+    edited src/cart.ts (-1 +1)
+    - kQ9m│  let sum = 0;
+    + w4kQ│  let sum = items.reduce((a, b) => a + b.price, 0);
+      d2xX│}
+
+## Anchors
+
+    anchor = 3 base62 chars = H(line content, occurrence index among identical lines)
+
+- Identical lines get different anchors, so every \`}\` is addressable.
+- An unchanged line keeps its anchor when other lines move; the edit rebases silently.
+- A changed line fails closed: the error carries the current row and a fresh anchor.
+- Anchors are scoped to one session and one file. A restart means reading again.
+
+## Outcomes
+
+| what happened | what you get |
+| --- | --- |
+| applied | diff with fresh anchors, no re-read needed |
+| line moved, content unchanged | applied, no message |
+| line changed on disk | \`E_STALE\` + current rows |
+| anchor never served | \`E_UNKNOWN\` |
+| anchor belongs to another file | \`E_FOREIGN\` |
+| identical lines now ambiguous | \`E_AMBIG\` + candidates |
+| ranges overlap | \`E_OVERLAP\`, nothing written |
+| content identical | \`E_NOOP\`; three in a row become \`E_LOOP\` |
+| write failed | \`E_IO\` + \`publication: UNKNOWN\`: read before retrying |
+| not UTF-8, or UTF-16/32 | \`E_ENCODING\`, nothing written |
+
+\`UNKNOWN\` means the write may or may not have landed.
+
+## Bytes
+
+- Line endings are per line and copied from the file: CRLF stays CRLF, LF stays LF, mixed stays mixed.
+- A file that ends without a newline still ends without one.
+- BOM is stripped for display and preserved on write.
+- Invalid UTF-8 can be read but not edited.
+- \`text\` is forgiving: a stray trailing CR is dropped, and one trailing newline is ignored.
+
+## undo
+
+    edit({ path, undo: true })
+
+Reverts this session's most recent edit of that file. Refused if the file changed since.
+`;
+}

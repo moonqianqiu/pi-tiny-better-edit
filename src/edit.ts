@@ -1,0 +1,290 @@
+/**
+ * `edit`: resolve anchors against the file as it is now, apply every edit or
+ * none, then answer with a diff that carries fresh anchors.
+ */
+
+import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { readFile } from "node:fs/promises";
+import { applyEdits, type EditRange } from "./apply.ts";
+import { type Line, assertEditableEncoding, decodeBytes, decodeUtf8, joinLines, statFile, textToLines, writeFileAtomic } from "./bytes.ts";
+import { renderDiff } from "./diff.ts";
+import { ToolError, renderUnknown } from "./errors.ts";
+import { displayPath, resolvePath } from "./paths.ts";
+import { EDIT_DESCRIPTION, EDIT_EXAMPLE, EDIT_GUIDELINES, EDIT_SNIPPET, editSchema } from "./prompt.ts";
+import { renderHelp } from "./help.ts";
+import { resolveAnchor } from "./resolve.ts";
+import { digestOf, type SnapshotStore } from "./snapshot.ts";
+
+interface EditItem {
+	from: string;
+	to?: string;
+	text?: string;
+	at?: "before" | "after";
+}
+
+interface EditParams {
+	path: string;
+	edits?: EditItem[] | string | EditItem;
+	undo?: boolean;
+	help?: boolean;
+}
+
+interface UndoRecord {
+	before: string;
+	/** Digest of the file right after that edit. */
+	afterDigest: string;
+}
+
+const MAX_EDITS = 64;
+
+/**
+ * Some models send `edits` as a JSON string or as a single object; the built-in
+ * tool tolerates both and so must this one, or those models simply cannot use it.
+ */
+export function prepareEditArguments(input: unknown): unknown {
+	if (!input || typeof input !== "object") return input;
+	const args = { ...(input as Record<string, unknown>) };
+
+	if (typeof args.edits === "string") {
+		try {
+			const parsed = JSON.parse(args.edits);
+			if (Array.isArray(parsed)) args.edits = parsed;
+			else if (parsed && typeof parsed === "object") args.edits = [parsed];
+		} catch {
+			// Leave it for schema validation to report.
+		}
+	} else if (args.edits && typeof args.edits === "object" && !Array.isArray(args.edits)) {
+		args.edits = [args.edits];
+	}
+
+	if (typeof args.from === "string") {
+		const list = Array.isArray(args.edits) ? [...(args.edits as EditItem[])] : [];
+		const item: EditItem = { from: args.from };
+		if (typeof args.to === "string") item.to = args.to;
+		if (typeof args.text === "string") item.text = args.text;
+		if (args.at === "before" || args.at === "after") item.at = args.at;
+		list.push(item);
+		args.edits = list;
+		delete args.from;
+		delete args.to;
+		delete args.text;
+		delete args.at;
+	}
+	return args;
+}
+
+function loopKey(edits: EditItem[]): string {
+	return JSON.stringify(edits.map((item) => [item.from, item.to ?? null, item.text ?? null, item.at ?? null]));
+}
+
+/** A copied row starts with `tag│`; writing that back would store the anchor as content. */
+const COPIED_ROW = /^[0-9A-Za-z]{3}\u2502/;
+
+function assertNoRowsPasted(items: EditItem[]): void {
+	for (const item of items) {
+		if (item.text === undefined) continue;
+		const offender = item.text.split("\n").find((line) => COPIED_ROW.test(line));
+		if (offender) {
+			throw new ToolError("E_BAD_SHAPE", "`text` still carries a `tag\u2502` prefix.", {
+				next: "Send only the content after \u2502, without the anchor.",
+				detail: [` ${offender.slice(0, 60)}`],
+			});
+		}
+	}
+}
+
+export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string, UndoRecord>) {
+	const attempts = new Map<string, { key: string; count: number }>();
+
+	return {
+		name: "edit",
+		label: "edit",
+		description: `${EDIT_DESCRIPTION} Example: ${EDIT_EXAMPLE}`,
+		promptSnippet: EDIT_SNIPPET,
+		promptGuidelines: EDIT_GUIDELINES,
+		parameters: editSchema,
+		constrainedSampling: { type: "json_schema" as const, strict: "prefer" as const },
+		prepareArguments: prepareEditArguments,
+		async execute(
+			_toolCallId: string,
+			rawParams: EditParams,
+			signal: AbortSignal | undefined,
+			_onUpdate: unknown,
+			ctx: ExtensionContext,
+		) {
+			const params = prepareEditArguments(rawParams) as EditParams;
+			const aborted = () => {
+				if (signal?.aborted) throw new Error("Operation aborted");
+			};
+			if (params.help) {
+				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
+			}
+
+			const abs = resolvePath(params.path, ctx.cwd);
+			const display = displayPath(abs, ctx.cwd);
+
+			try {
+				return await withFileMutationQueue(abs, async () => {
+					aborted();
+					if (params.undo) return await undoLast(abs, display, snapshots, undoRecords);
+
+					const snapshot = snapshots.get(abs);
+					if (!snapshot) {
+						throw new ToolError("E_UNKNOWN", `${display} has no anchors in this session.`, {
+							next: `Read ${display} first, then retry with anchors from its rows.`,
+						});
+					}
+
+					const info = await statFile(abs);
+					const buffer = await readFile(abs);
+					assertEditableEncoding(buffer, display);
+					const probe = decodeUtf8(buffer.subarray(0, Math.min(buffer.length, 1 << 20)));
+					if (probe.invalid) {
+						throw new ToolError("E_ENCODING", `${display} is not valid UTF-8; an edit would corrupt it.`);
+					}
+
+					const decodedBefore = decodeBytes(buffer);
+					const before = decodedBefore.lines;
+					const bom = decodedBefore.bom;
+					const current = before.length === 0 ? [{ text: "", eol: "" as const }] : before;
+
+					const rawEdits = params.edits;
+					const items: EditItem[] = Array.isArray(rawEdits) ? rawEdits : [];
+					if (items.length === 0) {
+						throw new ToolError("E_BAD_SHAPE", "no `edits` were given.", {
+							next: `Pass edits: [{"from": anchor, "text": "..."}] using anchors from ${display}'s rows.`,
+						});
+					}
+					if (items.length > MAX_EDITS) {
+						throw new ToolError("E_BAD_SHAPE", `${items.length} edits in one call; the limit is ${MAX_EDITS}.`);
+					}
+					assertNoRowsPasted(items);
+
+					const key = loopKey(items);
+					const attempt = attempts.get(abs);
+					if (attempt && attempt.key === key && attempt.count >= 2) {
+						throw new ToolError("E_LOOP", `the same edit was already sent ${attempt.count + 1} times and changed nothing.`);
+					}
+
+					const ranges: EditRange[] = [];
+					for (const item of items) {
+						const from = resolveAnchor(snapshot, current, item.from, snapshots);
+						const toTag = item.to ?? item.from;
+						const to = toTag === item.from ? from : resolveAnchor(snapshot, current, toTag, snapshots);
+						const start = Math.min(from.index, to.index);
+						const end = Math.max(from.index, to.index);
+						ranges.push({
+							start,
+							end,
+							newLines: item.text === undefined ? [] : textToLines(item.text),
+							at: item.at,
+						});
+					}
+
+					aborted();
+					const after = applyEdits(current, ranges);
+					const beforeText = joinLines(before);
+					const afterBody = joinLines(after);
+					const afterText = bom + afterBody;
+
+					if (beforeText === afterBody) {
+						attempts.set(abs, { key, count: (attempts.get(abs)?.count ?? 0) + 1 });
+						throw new ToolError("E_NOOP", `nothing changed in ${display}.`, {
+							next: "The content you sent is already there; read the file if you meant a different line.",
+						});
+					}
+					attempts.delete(abs);
+
+					// Diff first: a write must never succeed and then fail to render.
+					const diff = renderDiff(current, after);
+
+					aborted();
+					try {
+						await writeFileAtomic(abs, afterText, info.mode);
+					} catch (error) {
+						throw new ToolError("E_IO", `writing ${display} failed: ${(error as Error).message}`, {
+							next: "Check the file on disk before retrying; the edit may have landed.",
+							detail: [`publication: UNKNOWN`],
+						});
+					}
+
+					undoRecords.set(abs, { before: bom + beforeText, afterDigest: digestOf(afterText) });
+
+					snapshots.put({
+						abs,
+						display,
+						lines: after,
+						served: diff.visible,
+						size: Buffer.byteLength(afterText, "utf-8"),
+						dev: info.dev,
+						ino: info.ino,
+					});
+
+					const crlfBefore = (beforeText.match(/\r\n/g) ?? []).length;
+					const crlfAfter = (afterText.match(/\r\n/g) ?? []).length;
+					const eolNote =
+						crlfBefore === crlfAfter ? "" : `\n${Math.abs(crlfAfter - crlfBefore)} line ending(s) ${crlfAfter > crlfBefore ? "became CRLF" : "became LF"}`;
+
+					return {
+						content: [
+							{
+								type: "text" as const,
+								text: `edited ${display} (-${diff.removed} +${diff.added})\n${diff.text}${eolNote}`,
+							},
+						],
+						details: {
+							path: display,
+							firstChanged: diff.firstChanged,
+							added: diff.added,
+							removed: diff.removed,
+							publication: "PUBLISHED" as const,
+						},
+					};
+				});
+			} catch (error) {
+				if (error instanceof ToolError) throw error;
+				if (signal?.aborted) throw error;
+				throw new Error(renderUnknown(error));
+			}
+		},
+	};
+}
+
+async function undoLast(
+	abs: string,
+	display: string,
+	snapshots: SnapshotStore,
+	undoRecords: Map<string, UndoRecord>,
+) {
+	const record = undoRecords.get(abs);
+	if (!record) {
+		throw new ToolError("E_BAD_SHAPE", `no edit of ${display} to undo in this session.`);
+	}
+	const info = await statFile(abs);
+	const buffer = await readFile(abs);
+	const current = decodeBytes(buffer);
+	const currentText = joinLines(current.lines);
+	if (digestOf(current.bom + currentText) !== record.afterDigest) {
+		throw new ToolError("E_STALE", `${display} changed since that edit, so undo would overwrite it.`, {
+			next: "Read the file and make the opposite edit instead.",
+		});
+	}
+	await writeFileAtomic(abs, record.before, info.mode);
+	undoRecords.delete(abs);
+	const restored: Line[] = decodeBytes(Buffer.from(record.before, "utf-8")).lines;
+	const lines = restored.length === 0 ? [{ text: "", eol: "" as const }] : restored;
+	snapshots.put({
+		abs,
+		display,
+		lines,
+		served: lines.map((_, index) => index),
+		size: Buffer.byteLength(record.before, "utf-8"),
+		dev: info.dev,
+		ino: info.ino,
+	});
+	return {
+		content: [{ type: "text" as const, text: `undone ${display}` }],
+		details: { path: display, publication: "PUBLISHED" as const },
+	};
+}

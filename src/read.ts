@@ -1,0 +1,171 @@
+/**
+ * `read`: serve lines as HASH│content and remember exactly what was served.
+ *
+ * Behaviour follows the built-in tool where it matters to the model: path
+ * normalisation, 1-based offset, the 2000-line / 50KB cap with its continuation
+ * hint, image attachments, and the "beyond end of file" message.
+ */
+
+import { detectSupportedImageMimeTypeFromFile } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { readFile } from "node:fs/promises";
+import { type Line, assertEditableEncoding, decodeBytes, statFile } from "./bytes.ts";
+import { ToolError } from "./errors.ts";
+import { renderHelp } from "./help.ts";
+import { displayPath, resolvePath } from "./paths.ts";
+import { READ_DESCRIPTION, READ_GUIDELINES, READ_SNIPPET, readSchema } from "./prompt.ts";
+import { buildAnchorRows, renderRow } from "./protocol.ts";
+import type { SnapshotStore } from "./snapshot.ts";
+
+export const MAX_LINES = 2000;
+export const MAX_BYTES = 50 * 1024;
+const MAX_FILE_BYTES = 100 * 1024 * 1024;
+const MAX_LINE_BYTES = 50 * 1024;
+
+export type ReadBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
+export interface ReadOutcome {
+	blocks: ReadBlock[];
+	lines: number;
+}
+
+function withVirtualEmptyLine(lines: Line[]): Line[] {
+	return lines.length === 0 ? [{ text: "", eol: "" }] : lines;
+}
+
+export async function readFileAsRows(
+	rawPath: string,
+	offset: number | string | undefined,
+	limit: number | undefined,
+	cwd: string,
+	snapshots: SnapshotStore,
+): Promise<ReadOutcome> {
+	const abs = resolvePath(rawPath, cwd);
+	const display = displayPath(abs, cwd);
+
+	const info = await statFile(abs).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT") throw new ToolError("E_NOT_FOUND", `${display} does not exist.`);
+		throw error;
+	});
+	if (info.size > MAX_FILE_BYTES) {
+		throw new ToolError("E_TOO_LARGE", `${display} is ${Math.round(info.size / 1024 / 1024)}MB.`);
+	}
+
+	const mimeType = await detectSupportedImageMimeTypeFromFile(abs).catch(() => undefined);
+	if (mimeType) {
+		const buffer = await readFile(abs);
+		return {
+			blocks: [
+				{ type: "text", text: `Read image file [${display}] [${mimeType}]` },
+				{ type: "image", data: buffer.toString("base64"), mimeType },
+			],
+			lines: 0,
+		};
+	}
+
+	const buffer = await readFile(abs);
+	assertEditableEncoding(buffer, display);
+	if (buffer.includes(0)) {
+		throw new ToolError("E_BAD_SHAPE", `${display} is a binary file.`, {
+			next: "Use bash (sed, head) if you need bytes from it.",
+		});
+	}
+
+	const decoded = decodeBytes(buffer);
+	const empty = decoded.lines.length === 0;
+	const lines = withVirtualEmptyLine(decoded.lines);
+	const rows = buildAnchorRows(lines);
+
+	let start = 0;
+	if (typeof offset === "string") {
+		const anchor = offset.includes("\u2502") ? offset.slice(0, offset.indexOf("\u2502")) : offset;
+		const row = rows.find((candidate) => candidate.tag === anchor);
+		if (!row) throw new ToolError("E_UNKNOWN", `${anchor} is not an anchor of ${display}.`);
+		start = row.index;
+	} else if (typeof offset === "number" && Number.isFinite(offset)) {
+		start = Math.max(0, Math.floor(offset) - 1);
+	}
+	if (start >= lines.length) {
+		throw new ToolError("E_BAD_SHAPE", `offset ${offset} is beyond end of file (${lines.length} lines total).`, {
+			next: "Read without an offset, or use a line inside the file.",
+		});
+	}
+
+	const requested = limit === undefined ? lines.length - start : Math.max(0, Math.floor(limit));
+	const end = Math.min(lines.length, start + requested);
+
+	const served: string[] = [];
+	let bytes = 0;
+	let shown = 0;
+	let cutBy: "lines" | "bytes" | undefined;
+	for (let i = start; i < end; i++) {
+		const line = lines[i];
+		const size = Buffer.byteLength(line.text, "utf-8");
+		const body = size > MAX_LINE_BYTES ? `[line is ${Math.round(size / 1024)}KB, too long to show]` : line.text;
+		const rendered = renderRow(rows[i], body);
+		const cost = Buffer.byteLength(rendered, "utf-8") + 1;
+		if (shown >= MAX_LINES || (bytes + cost > MAX_BYTES && shown > 0)) {
+			cutBy = shown >= MAX_LINES ? "lines" : "bytes";
+			break;
+		}
+		served.push(rendered);
+		bytes += cost;
+		shown++;
+	}
+
+	const total = lines.length;
+	const range = !empty && start === 0 && shown === total ? `${total} lines` : `lines ${start + 1}-${start + shown} of ${total}`;
+	const flags = `${decoded.bom ? " · BOM" : ""}${decoded.invalidUtf8 ? " · not UTF-8" : ""}`;
+	const header = `${display} · ${empty ? "empty" : range}${flags}`;
+
+	const chunks: string[] = [header, ...served];
+	if (start + shown < total) {
+		const reason = cutBy === "bytes" ? ` (${Math.round(MAX_BYTES / 1024)}KB limit)` : "";
+		chunks.push(
+			"",
+			`[Showing lines ${start + 1}-${start + shown} of ${total}${reason}. Use offset=${start + shown + 1} to continue.]`,
+		);
+	}
+
+	snapshots.put({
+		abs,
+		display,
+		lines,
+		served: Array.from({ length: shown }, (_, i) => start + i),
+		size: info.size,
+		dev: info.dev,
+		ino: info.ino,
+	});
+
+	return { blocks: [{ type: "text", text: chunks.join("\n") }], lines: total };
+}
+
+export function createReadTool(snapshots: SnapshotStore) {
+	return {
+		name: "read",
+		label: "read",
+		description: READ_DESCRIPTION,
+		promptSnippet: READ_SNIPPET,
+		promptGuidelines: READ_GUIDELINES,
+		parameters: readSchema,
+		constrainedSampling: { type: "json_schema" as const, strict: "prefer" as const },
+		async execute(
+			_toolCallId: string,
+			params: { path: string; offset?: number | string; limit?: number; help?: boolean },
+			_signal: AbortSignal | undefined,
+			_onUpdate: unknown,
+			ctx: ExtensionContext,
+		) {
+			if (params.help) {
+				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
+			}
+			const outcome = await readFileAsRows(params.path, params.offset, params.limit, ctx.cwd, snapshots);
+			const content = outcome.blocks.map((block) =>
+				block.type === "image"
+					? { type: "image" as const, data: block.data, mimeType: block.mimeType }
+					: { type: "text" as const, text: block.text },
+			);
+			return { content, details: { lines: outcome.lines } };
+		},
+	};
+}
