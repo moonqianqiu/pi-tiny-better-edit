@@ -5,7 +5,7 @@
  * bottom-up, so an earlier edit never shifts a later one.
  */
 
-import { type Eol, type Line, eolAt } from "./bytes.ts";
+import { type Eol, type Line, eolAt, isPlaceholderLine } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
 
 export interface EditRange {
@@ -35,7 +35,18 @@ function toPlacement(range: EditRange, index: number): Placement {
 export function applyEdits(lines: Line[], ranges: EditRange[]): Line[] {
 	if (ranges.length === 0) return lines.map((line) => ({ ...line }));
 
-	const placements = ranges.map(toPlacement);
+	const document = lines.map((line) => ({ ...line }));
+	// A file with no lines is addressed through a placeholder row, and there is
+	// no line for an insertion to sit beside: `at` there can only mean "this is
+	// the first line". Pointing both kinds of placement at that row makes the
+	// result identical to replacing it — one line, terminated the way the file
+	// was — instead of splicing around a row that stands for nothing. Two edits
+	// that both target it then collide, which is what they do.
+	const placeholderOnly = document.length === 1 && isPlaceholderLine(document[0]);
+	const placements = ranges.map(toPlacement).map((placement) => {
+		if (!placeholderOnly || placement.start !== placement.end) return placement;
+		return { ...placement, start: 0, end: 1 };
+	});
 	const sorted = [...placements].sort((a, b) => a.start - b.start || a.end - b.end);
 	for (let i = 1; i < sorted.length; i++) {
 		const previous = sorted[i - 1];
@@ -49,7 +60,6 @@ export function applyEdits(lines: Line[], ranges: EditRange[]): Line[] {
 		}
 	}
 
-	const document = lines.map((line) => ({ ...line }));
 	// Apply in coordinate order, deepest first — never in the order the model
 	// submitted. Submission order is arbitrary; a batch sent bottom-up would
 	// otherwise apply top-down against coordinates that no longer mean anything,

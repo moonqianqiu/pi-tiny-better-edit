@@ -33,7 +33,7 @@
 
 第 3 条同时验证了"diff 里的新锚可用"这条免 read 承诺；它此前失效过一次，原因是 `servedFrom/servedTo` 按范围授权，与实际印出的行并不一致。
 
-另外五类拒绝路径不进这一层：跨文件串用锚点（`E_FOREIGN`）、批量区间重叠（`E_OVERLAP`）、把 `x9k│` 前缀抄进 `text`（`E_BAD_SHAPE`）、同一 no-op 连打（`E_LOOP`）、写失败三态（`UNKNOWN`）。它们的正确性在返回值里就能判定，不需要模型参与，因此在 `test/tools.test.mjs` 与 `test/edge.test.mjs` 里按错误码直接断言——94 条在本机 Windows 约 40 秒，其中大半花在锁用例要起的子进程上。
+另外五类拒绝路径不进这一层：跨文件串用锚点（`E_FOREIGN`）、批量区间重叠（`E_OVERLAP`）、把 `x9k│` 前缀抄进 `text`（`E_BAD_SHAPE`）、同一 no-op 连打（`E_LOOP`）、写失败三态（`UNKNOWN`）。它们的正确性在返回值里就能判定，不需要模型参与，因此在 `test/tools.test.mjs` 与 `test/edge.test.mjs` 里按错误码直接断言——98 条在本机 Windows 约 48 秒，其中大半花在锁用例要起的子进程上。
 
 CI 把 e2e 跑两遍：锁定版本（上次发版对着的那版）与 `@latest`（用户正在跑的）。第二遍红，说明插件需要改，且应该在这里被发现，而不是在某个会话里。
 

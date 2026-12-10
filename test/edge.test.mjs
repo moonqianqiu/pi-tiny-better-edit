@@ -18,6 +18,24 @@ test("a classic-Mac file splits on CR and keeps CR", async () => {
 	}
 });
 
+test("a lone CR inside an LF file ends its line too, and stays off the wire", async () => {
+	// The built-in `edit` turns `\r\n` and a bare `\r` into `\n` alike before it
+	// matches, on the file and on both texts, so a bare CR ends a line there. We
+	// agree about where the lines are, and go one step further: the CR never
+	// reaches the model. Copying a row back that still carried it would split that
+	// row in two and rewrite the bytes.
+	const ws = await workspace("a\r\nb\r");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		assert.equal(rows.length, 2);
+		assert.ok(rows.every((row) => !row.includes("\r")), "no CR on the wire");
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[1]), text: "B" }] });
+		assert.equal(await ws.text(), "a\r\nB\r", "the lone CR is kept as the line's terminator");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("a multi-line replacement of an unterminated last line stays unterminated", async () => {
 	const ws = await workspace("a\nb");
 	try {

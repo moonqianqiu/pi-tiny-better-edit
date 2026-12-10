@@ -19,7 +19,7 @@ import { ToolError } from "./errors.ts";
 import { renderHelp } from "./help.ts";
 import { displayPath, realPath, resolvePath } from "./paths.ts";
 import { READ_DESCRIPTION, READ_GUIDELINES, READ_SNIPPET, readSchema } from "./prompt.ts";
-import { SEP, buildAnchorRows, clipLine, normalizeAnchor, renderRow } from "./protocol.ts";
+import { SEP, clipLine, normalizeAnchor, renderRow } from "./protocol.ts";
 import type { SnapshotStore } from "./snapshot.ts";
 
 const MAX_LINES = 2000;
@@ -119,7 +119,10 @@ async function readFileAsRows(
 	const decoded = decodeBytes(buffer);
 	const empty = decoded.lines.length === 0;
 	const lines = withVirtualEmptyLine(decoded.lines);
-	const rows = buildAnchorRows(lines);
+	// Built through the store, not by `buildAnchorRows` directly: a rebuild that
+	// does not pin the previous generation can hand a line a different tag than
+	// the one the model is holding, and `offset` as an anchor would then miss.
+	const rows = snapshots.rowsFor(abs, lines);
 
 	let start = 0;
 	if (typeof offset === "string") {
@@ -145,8 +148,8 @@ async function readFileAsRows(
 	let requested: number;
 	if (limit === undefined) {
 		requested = lines.length - start;
-	} else if (!Number.isFinite(limit) || Math.floor(limit) === 0) {
-		throw new ToolError("E_BAD_SHAPE", `limit ${limit} would serve no lines.`, {
+	} else if (!Number.isFinite(limit)) {
+		throw new ToolError("E_BAD_SHAPE", `limit ${limit} is not a number of lines.`, {
 			next: "Pass a positive number of lines, or a negative one to leave that many off the end.",
 		});
 	} else {
@@ -154,8 +157,10 @@ async function readFileAsRows(
 		requested = limit < 0 ? remaining + Math.floor(limit) : Math.floor(limit);
 	}
 	if (requested <= 0) {
-		// A negative limit that overshoots the remaining lines lands here: the
-		// arithmetic is legal, the page would not be.
+		// Covers `limit: 0` and a negative limit that overshoots what is left: the
+		// arithmetic is legal, the page would not be. `lines 1-0 of 3`, or
+		// `lines 5-4 of 5` with a hint to continue at the line you just asked for,
+		// is a round trip that teaches nothing.
 		throw new ToolError(
 			"E_BAD_SHAPE",
 			`limit ${limit} from offset ${offset ?? 1} would serve no lines (${lines.length} lines total).`,

@@ -6,6 +6,29 @@ import { createJiti } from "jiti";
 import { anchorOf, plain, rowsOf, workspace } from "./helpers.mjs";
 
 const jiti = createJiti(import.meta.url);
+const { buildAnchorRows } = await jiti.import("../src/protocol.ts");
+
+test("an anchor keeps its line when a colliding line is added above it", async () => {
+	// `line 18` and `line 141` land on the same 3-character tag (`qez`): a birthday
+	// collision in a 32,768-tag space, found once and pinned here. Alone in the
+	// file, `line 18` owns `qez`. Re-reading after `line 141` is inserted above it
+	// must not hand `qez` to the newcomer — the model's anchor would keep working
+	// and quietly name a different line.
+	const [collidesA, collidesB] = [buildAnchorRows([{ text: "line 18", eol: "\n" }])[0].tag, buildAnchorRows([{ text: "line 141", eol: "\n" }])[0].tag];
+	assert.equal(collidesA, collidesB, "the pinned pair still collides, or this test proves nothing");
+
+	const ws = await workspace("line 18\n");
+	try {
+		const held = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
+		await writeFile(ws.file, "line 141\nline 18\n", "utf-8");
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		assert.equal(anchorOf(rows[1]), held, "the line the model holds keeps its tag");
+		await ws.edit({ path: "a.ts", edits: [{ from: held, text: "LINE 18" }] });
+		assert.equal(await ws.text(), "line 141\nLINE 18\n", "and the tag still edits that line");
+	} finally {
+		await ws.cleanup();
+	}
+});
 
 test("a second read window keeps the anchors from the first", async () => {
 	const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
@@ -365,6 +388,58 @@ test("an empty file serves one row and accepts content", async () => {
 		assert.equal(rows.length, 1);
 		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: "hello\nworld" }] });
 		assert.equal(await ws.text(), "hello\nworld");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("an empty file becomes one line whichever side the insertion names", async () => {
+	// One intent, three spellings: neither the bytes nor the receipt may depend on
+	// the word `at`. A file with no lines has no line to sit beside, so both sides
+	// of its only row mean "this is the first line" — and, since the file ended
+	// without a newline, the line it gets ends without one too.
+	const receipts = [];
+	for (const at of ["after", "before", undefined]) {
+		const ws = await workspace("");
+		try {
+			const anchor = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
+			const edits = at === undefined ? [{ from: anchor, text: "first" }] : [{ from: anchor, at, text: "first" }];
+			const result = await ws.edit({ path: "a.ts", edits });
+			assert.equal(await ws.text(), "first", `at:${at} writes no blank line`);
+			// The row it printed is the file's only line, and it is live: a receipt
+			// the model cannot act on is the bug this test exists for.
+			const added = rowsOf(result).find((row) => row.includes("first"));
+			assert.ok(added, `at:${at} receipt has the row it wrote`);
+			await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(added), text: "second" }] });
+			assert.equal(await ws.text(), "second", `at:${at} printed anchor is usable`);
+			receipts.push({ at, text: plain(result) });
+		} finally {
+			await ws.cleanup();
+		}
+	}
+	const baseline = receipts.find((r) => r.at === undefined).text;
+	for (const { at, text } of receipts) {
+		if (at === undefined) continue;
+		assert.equal(text, baseline, `at:"${at}" reads like no \`at\` at all`);
+	}
+});
+
+test("two first lines for an empty file collide instead of one winning", async () => {
+	const ws = await workspace("");
+	try {
+		const anchor = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
+		await assert.rejects(
+			() =>
+				ws.edit({
+					path: "a.ts",
+					edits: [
+						{ from: anchor, at: "after", text: "one" },
+						{ from: anchor, at: "after", text: "two" },
+					],
+				}),
+			/E_OVERLAP/,
+		);
+		assert.equal(await ws.text(), "", "a refused batch writes nothing");
 	} finally {
 		await ws.cleanup();
 	}

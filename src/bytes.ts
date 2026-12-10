@@ -167,24 +167,31 @@ function decodeUtf8(body: Buffer): { text: string; invalid: boolean } {
 }
 
 /**
- * Split on LF, treating a preceding CR as part of the terminator.
- * A file with no LF at all but with CR (classic Mac) splits on CR instead.
+ * Split on LF, treating a preceding CR as part of the terminator, and treat a
+ * CR that is not followed by LF as a terminator of its own.
+ *
+ * The second rule is what the built-in `edit` does: it normalizes `\r\n` and
+ * bare `\r` alike to `\n` before matching, on both the file and the text the
+ * model sends. Keeping a bare CR inside a line instead would make it visible to
+ * the model, and copying that row back would turn one line into two — the
+ * `\r` is a terminator, so it is stored as one and written back unchanged.
+ * A file with no LF at all is therefore just the common case of this rule.
+ *
  * A trailing terminator does not create an extra empty line.
  */
 export function splitLines(text: string): Line[] {
 	if (text.length === 0) return [];
-	const crOnly = !text.includes("\n") && text.includes("\r");
 	const lines: Line[] = [];
 	let start = 0;
 	for (let i = 0; i < text.length; i++) {
 		const ch = text[i];
-		const isBreak = crOnly ? ch === "\r" : ch === "\n";
-		if (!isBreak) continue;
-		if (crOnly) {
+		if (ch === "\r") {
+			if (text[i + 1] === "\n") continue; // the LF ends the line, and takes its CR with it
 			lines.push({ text: text.slice(start, i), eol: "\r" });
 			start = i + 1;
 			continue;
 		}
+		if (ch !== "\n") continue;
 		const hasCr = i > start && text[i - 1] === "\r";
 		lines.push({ text: text.slice(start, hasCr ? i - 1 : i), eol: hasCr ? "\r\n" : "\n" });
 		start = i + 1;
@@ -206,6 +213,16 @@ export function joinLines(lines: Line[]): string {
  */
 export function withVirtualEmptyLine(lines: Line[]): Line[] {
 	return lines.length === 0 ? [{ text: "", eol: "" }] : lines;
+}
+
+/**
+ * That stand-in row, recognised by both halves being empty. No real line can
+ * look like this: a line with no terminator has content (a file ending in
+ * nothing has no last line to speak of), and a line with empty content has one.
+ * Edits use it to tell "the file has no lines" from "the first line is blank".
+ */
+export function isPlaceholderLine(line: Line): boolean {
+	return line.text === "" && line.eol === "";
 }
 
 /** The terminator new lines at `index` should use. */

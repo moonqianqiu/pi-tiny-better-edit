@@ -341,14 +341,27 @@ function digestOf(text: string): string {
 
 /**
  * Terminators are invisible to the model (`\r` is stripped from every row), so
- * an edit that moves a line from one ending to another has to say so.
+ * an edit that moves a line from one ending to another has to say so. Both
+ * carriage endings count: a lone CR is a terminator too, and a line that became
+ * one changed its bytes just as silently as one that became CRLF.
  */
 function eolShiftNote(beforeText: string, afterText: string): string {
-	const before = (beforeText.match(/\r\n/g) ?? []).length;
-	const after = (afterText.match(/\r\n/g) ?? []).length;
-	if (before === after) return "";
-	const moved = Math.abs(after - before);
-	return `\n${moved} line ending(s) ${after > before ? "became CRLF" : "became LF"}`;
+	const before = eolCounts(beforeText);
+	const after = eolCounts(afterText);
+	if (before.crlf === after.crlf && before.cr === after.cr) return "";
+	const moved = Math.abs(after.crlf - before.crlf) + Math.abs(after.cr - before.cr);
+	// Which ending it moved *to*: whichever carriage form grew. When both grow,
+	// the message names the commoner one, which is still the honest answer to
+	// "why did my bytes change".
+	const to = after.cr > before.cr && after.crlf <= before.crlf ? "CR" : after.crlf > before.crlf ? "CRLF" : "LF";
+	return `\n${moved} line ending(s) became ${to}`;
+}
+
+function eolCounts(text: string): { crlf: number; cr: number } {
+	return {
+		crlf: (text.match(/\r\n/g) ?? []).length,
+		cr: (text.match(/\r(?!\n)/g) ?? []).length,
+	};
 }
 
 /**

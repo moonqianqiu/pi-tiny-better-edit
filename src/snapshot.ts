@@ -92,20 +92,11 @@ export class SnapshotStore {
 	 */
 	adopt(abs: string, lines: Line[], indexes: readonly number[]): AnchorRow[] {
 		const rows = this.rowsFor(abs, lines);
-		const entry = this.files.get(abs);
-		if (!entry) return rows;
-		const tags = new Map<string, AnchorRow>(entry.tags);
-		for (const index of indexes) {
-			const row = rows[index];
-			if (row) tags.set(row.tag, row);
-		}
-		this.files.set(abs, {
-			...entry,
-			lines,
-			rows,
-			tags,
-			at: ++this.tick,
-		});
+		const previous = this.files.get(abs);
+		if (!previous) return rows;
+		// One path for "this generation's served rows, plus whatever the last one
+		// still owes the model", so a tag cannot be merged two slightly different ways.
+		this.put({ abs, display: previous.display, lines, rows, served: indexes });
 		return rows;
 	}
 
