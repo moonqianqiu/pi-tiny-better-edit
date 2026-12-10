@@ -4,31 +4,33 @@
 
 这份审计与版本绑定，pi 升级后必须重跑；设计决策本身在 [design.md](./design.md)，不随版本过时。
 
+2026-12-10 按 1.9.0 复核过一遍：R2 / R4 / R5 / R8 / R12 与 §4 的"我们的做法"列此前写的是意图而非事实，已按代码改写；有意偏离的地方标了原因。凡是标注"同"的行，都以 `src/` 里的实现为准，不以这张表为准。
+
 ## 1. read：必须复刻
 
 | # | 行为 | 内置做法 | 我们的做法 |
 |---|---|---|---|
 | R1 | 路径归一 | 去 `@` 前缀、展开 `~`、Unicode 空格（U+00A0 / U+202F 等）归一 | 同；自行实现约 20 行 |
-| R2 | 图片 | 探测 JPEG/PNG/GIF/WebP/BMP，返回 image 块 + 尺寸说明；模型不支持图片时给 note | 复用 `detectSupportedImageMimeTypeFromFile` + `resizeImage` |
+| R2 | 图片 | 探测 JPEG/PNG/GIF/WebP/BMP，返回 image 块 + 尺寸说明；模型不支持图片时给 note | **有意偏离**：只探测类型，原样 base64 返回。`processImage` 在 `dist` 内部、未从包导出，零依赖约束下不重写缩放；代价是大图按原尺寸计入 token（见下） |
 | R3 | 二进制 | 无 NUL 检查，按文本兜底 | 收紧：含 NUL 字节 → 拒绝并提示用 bash |
-| R4 | 截断 | 2000 行 / 50KB 头部截断，附 `[Showing lines A-B of N. Use offset=X to continue.]` | 复用 `truncateHead`，文案保持同款 |
-| R5 | 首行超限 | 提示 `Use bash: sed -n 'Np' …` | 显示带锚点的占位行（仍可整行替换），提示同款 |
+| R4 | 截断 | 2000 行 / 50KB 头部截断，附 `[Showing lines A-B of N. Use offset=X to continue.]` | 自写截断（未复用 `truncateHead`），文案同款，超字节时多一句 `(50KB limit)` |
+| R5 | 首行超限 | 提示 `Use bash: sed -n 'Np' …` | 显示带锚点的占位行（`[line is 12KB, too long to show]`），仍可整行替换；没有内置那句 bash 提示 |
 | R6 | offset 越界 | `Offset N is beyond end of file (M lines total)` | 同款 |
 | R7 | 空文件 | 返回空字符串 | 返回一个空锚点行，可直接编辑 |
-| R8 | 大文件 | 流式读取，按上限截断 | 100MB / 135 万行硬上限，超出报错 |
+| R8 | 大文件 | 流式读取，按上限截断 | 字节上限 100MB；**行数上限 32,768**（= 锚点空间）。超出 → `E_TOO_LARGE`，文案说明是行数。此前这一段既没有上限也没有出口，33,000 行会静默挂死 |
 | R9 | BOM / 编码 | `splitBom`；UTF-8 宽容解码（非法字节 → U+FFFD） | BOM 剥离；读容忍 U+FFFD，写拒绝 |
 | R10 | 目录 / 不存在 / 无权限 | `access` 后给可读错误 | 同款文案 |
 | R11 | 1-indexed offset | `startLine = offset - 1` | 同，并额外接受锚点 |
-| R12 | `outputSchema` | 声明 text / image 联合类型 | 声明 `Type.String()`，保证 codemode 的 `tools.read()` 可用 |
+| R12 | `outputSchema` | 声明 text / image 联合类型 | **有意偏离**：未声明。本仓库没有 codemode 用例，缺省时 `tools.read()` 的行为未验证；为一个没测过的路径往常驻定义里加一段 schema，违背"不确定就不付 token"。何时补：有人真的在 codemode 里用 `read` |
 
 ## 2. edit：必须复刻
 
 | # | 行为 | 内置做法 | 我们的做法 |
 |---|---|---|---|
-| E1 | 参数宽容 | `edits` 可能是 JSON 字符串 / 单对象 / 旧版顶层 `oldText`+`newText` | 同款 `prepareArguments`（见 [design.md](./design.md) §3.3） |
+| E1 | 参数宽容 | `edits` 可能是 JSON 字符串 / 单对象 / 旧版顶层 `oldText`+`newText` | `edits` 接受字符串、单对象、数组，另接受顶层 `from`/`to`/`text`/`at`；**不接受** `oldText`/`newText`（见 [design.md](./design.md) §3.3） |
 | E2 | 队列 | 整个操作包在 `withFileMutationQueue(abs)` | 同 |
 | E3 | abort | 不在监听器里 reject，逐个 `await` 后检查 `signal.aborted` | 同（见 design.md §4.4 第 7 条） |
-| E4 | 权限预检 | `access(R_OK \| W_OK)` | 同 |
+| E4 | 权限预检 | `access(R_OK \| W_OK)` | **不做独立预检**：读/写失败各自给可读错误，写失败标 `publication: UNKNOWN` |
 | E5 | diff 先算 | 写前生成 diff，避免写成功但 diff 失败 | 同 |
 | E6 | 无变化 | 抛 `No changes made to <path>` | `E_NOOP`，并计入循环检测 |
 | E7 | 路径归一 | 同 R1 | 同 |
@@ -46,9 +48,16 @@
 | 行数口径 | `split("\n")`，尾部空行算一行 | 尾部换行不算一行 | 与 grep / 编辑器一致 |
 | 二进制 | 按文本兜底返回 | 含 NUL 直接拒绝 | 把乱码塞进上下文比报错贵 |
 
-## 4. 复用的公开 API
+## 4. 实际复用的公开 API
 
-`withFileMutationQueue`、`truncateHead`、`DEFAULT_MAX_LINES`、`DEFAULT_MAX_BYTES`、`formatSize`、`detectSupportedImageMimeTypeFromFile`、`resizeImage`、`formatDimensionNote`、`generateDiffString`、`generateUnifiedPatch`、`StringEnum`。
+运行时导入只有两个：`withFileMutationQueue`（edit 的进程内队列）、`detectSupportedImageMimeTypeFromFile`（图片类型探测）。
+
+审计时列为"应复用"、最终**没有**采用的，逐个说明原因：
+
+- `truncateHead` / `DEFAULT_MAX_LINES` / `DEFAULT_MAX_BYTES` / `formatSize`：截断要带锚点续读提示，文案自己写更省 token，也免得跟着上游数值变；
+- `generateDiffString` / `generateUnifiedPatch`：内置的 diff 不携带新锚点，而这正是"免二次 read"的全部来源；
+- `resizeImage` / `formatDimensionNote`：未从包导出，见 R2；
+- `StringEnum`：参数用 typebox 直接表达。
 
 不引用 `dist/core/tools/path-utils.js` 等内部模块：路径归一自己写，避免与私有实现耦合。
 

@@ -8,22 +8,24 @@ The headline is in the [README](../README.md): **487 resident tokens against 454
 
 `npm run audit` tokenizes the tool definitions with `tiktoken` (`o200k`) and runs both tool pairs against a real temp file, so the argument and result counts come from actual calls, not from dividing characters by four.
 
+The input is frozen: [`scripts/fixtures/bench.ts`](../scripts/fixtures/bench.ts), a 173-line file that is never compiled or imported. It used to be `src/read.ts`, which meant the baseline shifted every time that file was edited and the numbers below slowly stopped reproducing — measure against a file that does not move.
+
 | | this plugin | built-in |
 |---|---:|---:|
 | resident prompt (read + edit) | **487** | 454 |
-| `read`, 173-line file | 2,277 | 1,702 |
-| `edit` args, one line | 46 | 54 |
-| `edit` result | 56 (diff with new anchors) | 26 (no information) |
+| `read`, 173-line file | 2,336 | 1,764 |
+| `edit` args, one line | 47 | 71 |
+| `edit` result | 79 (diff with new anchors) | 27 (no information) |
 
-The 21-token difference is the price of the protocol: the built-in describes `oldText`/`newText`; this one describes `from`/`to`/`text`/`at` and a three-character anchor.
+The 24-token difference on the arguments is the price of the protocol, and it is the one place this tool wins on a single call: the built-in has to send `oldText` — here a 100-character import line — while this one sends three characters.
 
 Reading costs **+3.3 tokens per line**, because three characters plus `│` travel on every row. What that buys is the round after a mistake:
 
 | one-line edit | this plugin | built-in |
 |---|---:|---:|
-| trusted success, no look back | ≈2,380 | **≈1,780** |
-| then re-read to verify | **≈2,380** | ≈3,480 |
-| target line changed under you | **≈2,460** | ≈3,550 |
+| trusted success, no look back | ≈2,460 | **≈1,860** |
+| then re-read to verify | **≈2,460** | ≈3,620 |
+| target line changed under you | **≈2,520** | ≈3,670 |
 
 Anchor strings are hashes, so their token counts wobble by a couple; the figures are rounded. The break-even is one look back per three edits — which is what usually happens, because the built-in's success message is `Successfully replaced 1 block(s).` and its failure message is `Could not find the exact text...`, and neither tells the model anything.
 

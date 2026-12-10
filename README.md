@@ -101,8 +101,8 @@ Real tokenizer, real tool executions — not character estimates:
 | | this plugin | built-in |
 |---|---:|---:|
 | resident prompt (read + edit) | **487** | 454 |
-| `read`, 173-line file | 2,277 | 1,702 |
-| `edit` args, one line | 46 | 54 |
+| `read`, 173-line file | 2,336 | 1,764 |
+| `edit` args, one line | 47 | 71 |
 
 Anchors cost +3.3 tokens per line read. Five tasks, five runs each, two models: **41,614 → 32,275** on a small model, **42,331 → 32,292** on `deepseek-flash`. But the honest shape of that number: on ordinary edits the two pairs cost about the same (−4.7% across four tasks), and 89% of the saving comes from one cell — "the target line changed after the read". The built-in answers that with `Could not find the exact text...`, so the model guesses, fails, re-reads, and pays for its whole conversation again, 5.6 calls per run even on a strong model; an anchor refusal carries the current row, so it takes a retry. Method, tables and caveats: [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md). Reproduce with `npm run audit` and `npm run ab`.
 

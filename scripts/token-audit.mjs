@@ -81,15 +81,20 @@ console.log(`total ours ${oursTotal}   built-in ${builtinTotal}   delta ${oursTo
 
 // ------------------------------------------------------------------- fixtures
 const root = await mkdtemp(join(tmpdir(), "pi-token-audit-"));
-const source = (await readFile(join(ROOT, "src/read.ts"), "utf-8")).split("\n").slice(0, 200);
+// A frozen file, not this repo's source: measuring against src/read.ts meant the
+// baseline moved every time that file was edited, and the numbers quoted in
+// bench.md quietly stopped reproducing.
+const FIXTURE = join(ROOT, "scripts/fixtures/bench.ts");
+const source = (await readFile(FIXTURE, "utf-8")).split("\n");
 const original = `${source.join("\n")}\n`;
 // A fixed line number used to rot every time read.ts changed, and an empty line
 // makes the built-in edit reject `oldText` outright. Pick a line that is unique
-// in the fixture instead, so the measurement survives edits to the source file.
+// in the fixture instead, so the measurement survives edits to the fixture.
+const isComment = (line) => /^\s*(\/\/|\/\*|\*)/.test(line);
 const TARGET = source.findIndex(
-	(line) => line.trim() !== "" && !line.trimStart().startsWith("//") && source.filter((other) => other === line).length === 1,
+	(line) => line.trim() !== "" && !isComment(line) && source.filter((other) => other === line).length === 1,
 );
-if (TARGET < 0) throw new Error("no unique line to target in src/read.ts");
+if (TARGET < 0) throw new Error("no unique line to target in scripts/fixtures/bench.ts");
 const replacement = "const budget = MAX_LINES * 4; // tuned";
 
 async function fresh(name) {
@@ -115,7 +120,7 @@ const ourRows = await call(ourRead, { path: fileA });
 const builtinRows = await call(builtin.read.definition, { path: fileA });
 const ourReadTokens = count(textOf(ourRows));
 const builtinReadTokens = count(textOf(builtinRows));
-console.log(`## read: 200-line file\n`);
+console.log(`## read: ${source.length}-line file\n`);
 console.log(`ours ${ourReadTokens} tok, built-in ${builtinReadTokens} tok, delta +${ourReadTokens - builtinReadTokens} (+${((ourReadTokens - builtinReadTokens) / source.length).toFixed(2)}/row)\n`);
 console.log("built-in read head:");
 console.log(builtinRows.content[0].text.split("\n").slice(0, 3).join("\n"));
