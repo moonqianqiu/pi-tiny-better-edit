@@ -2,6 +2,14 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.2.1 — 2026-12-10
+
+Documentation only: the benchmark claim was too generous, and the README said so less clearly than it should.
+
+- Re-ran the five-task suite on a stronger model (`deepseek-flash`): 42,331 → 32,292 (−24%), but the built-in no longer *fails* the stale cell — it passes 5/5 by spending 5.6 calls instead of 3.0. The advantage there is cost, not correctness.
+- Outside that cell the two pairs are 23,878 against 22,758 (−4.7%), so 89% of the saving comes from recovery. README now reads "same price on ordinary edits, cheaper when something has already gone wrong" instead of implying a uniform discount.
+- `docs/bench.md` carries both tables and the caveats; `docs/design.md` §6.6 carries the same re-test.
+
 ## 0.2.0 — 2026-12-10
 
 `edit({ help: true })` now works, plus a cleanup pass with no behaviour change.
