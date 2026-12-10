@@ -41,27 +41,22 @@ export function renderDiff(before: Line[], after: Line[], afterRows: AnchorRow[]
 	const beforeRows = buildAnchorRows(before);
 	const lines: string[] = [];
 	const visible: number[] = [];
-
 	let shown = 0;
-	for (let i = afterStart; i < prefix; i++) {
-		lines.push(`  ${renderRow(afterRows[i], after[i].text)}`);
-		visible.push(i);
+
+	// The cap counts removed and added rows together, and it is checked before a
+	// row is printed. The leading context is exempt: it is at most `context` rows,
+	// and it is what tells the model where the change sits.
+	const roomy = () => shown <= MAX_ROWS;
+	const emit = (mark: " " | "-" | "+", index: number, row: AnchorRow, text: string, anchorable: boolean) => {
+		lines.push(`${mark} ${renderRow(row, text)}`);
+		if (anchorable) visible.push(index);
 		shown++;
-	}
-	for (let i = prefix; i < before.length - suffix; i++) {
-		if (shown++ > MAX_ROWS) break;
-		lines.push(`- ${renderRow(beforeRows[i], before[i].text)}`);
-	}
-	for (let i = prefix; i < after.length - suffix; i++) {
-		if (shown++ > MAX_ROWS) break;
-		lines.push(`+ ${renderRow(afterRows[i], after[i].text)}`);
-		visible.push(i);
-	}
-	for (let i = after.length - suffix; i < afterEnd; i++) {
-		if (shown++ > MAX_ROWS) break;
-		lines.push(`  ${renderRow(afterRows[i], after[i].text)}`);
-		visible.push(i);
-	}
+	};
+
+	for (let i = afterStart; i < prefix; i++) emit(" ", i, afterRows[i], after[i].text, true);
+	for (let i = prefix; i < before.length - suffix && roomy(); i++) emit("-", i, beforeRows[i], before[i].text, false);
+	for (let i = prefix; i < after.length - suffix && roomy(); i++) emit("+", i, afterRows[i], after[i].text, true);
+	for (let i = after.length - suffix; i < afterEnd && roomy(); i++) emit(" ", i, afterRows[i], after[i].text, true);
 
 	const truncated = shown > MAX_ROWS;
 	if (truncated) lines.push(`… diff truncated`);
