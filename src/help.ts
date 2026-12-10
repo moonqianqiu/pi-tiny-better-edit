@@ -27,7 +27,7 @@ Returns \`<path> · <n> lines\` then one row per line:
     edit({ path, edits: [{ from, to?, text?, at? }], undo?, help? })
 
 - \`from\`/\`to\` are inclusive anchors. \`to\` defaults to \`from\` (one line).
-- \`text\` is file content, lines joined by \`\\n\`. Empty (or omitted) \`text\` deletes the range.
+- \`text\` is file content, lines joined by \`\\n\`. Empty (or omitted) \`text\` deletes the range; an omitted one is called out in the result so you can \`undo\` it.
 - \`at: "before" | "after"\` inserts next to the range instead of replacing it.
 - Every edit is resolved against the state you read. All of them apply, or none.
 - Overlapping ranges are refused before anything is written.

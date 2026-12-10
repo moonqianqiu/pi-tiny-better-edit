@@ -211,12 +211,20 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						}
 
 						const ranges: EditRange[] = [];
+						let omittedDeletes = 0;
 						for (const item of items) {
 							const from = resolveAnchor(snapshot, current, item.from, snapshots);
 							const toTag = item.to ?? item.from;
 							const to = toTag === item.from ? from : resolveAnchor(snapshot, current, toTag, snapshots);
 							const start = Math.min(from.index, to.index);
 							const end = Math.max(from.index, to.index);
+							// `text` absent is the one way this tool shortens a file without
+							// the model having asked for it in words, so count it here, in the
+							// coordinates the edit itself chose. An explicit `text: ""` says
+							// the same thing out loud and is not the case worth interrupting.
+							if (item.text === undefined && !item.at) {
+								omittedDeletes += Math.max(0, Math.min(end, before.length - 1) - start + 1);
+							}
 							ranges.push({
 								start,
 								end,
@@ -276,12 +284,13 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						});
 
 						const eolNote = eolShiftNote(beforeText, afterText);
+						const omitNote = omittedDeletes > 0 ? omittedDeleteNote(omittedDeletes) : "";
 
 						return {
 							content: [
 								{
 									type: "text" as const,
-									text: `edited ${display} (-${diff.removed} +${diff.added})\n${diff.text}${eolNote}${drift ? `\n${drift}` : ""}`,
+									text: `edited ${display} (-${diff.removed} +${diff.added})\n${diff.text}${omitNote}${eolNote}${drift ? `\n${drift}` : ""}`,
 								},
 							],
 							details: {
@@ -340,6 +349,16 @@ function eolShiftNote(beforeText: string, afterText: string): string {
 	if (before === after) return "";
 	const moved = Math.abs(after - before);
 	return `\n${moved} line ending(s) ${after > before ? "became CRLF" : "became LF"}`;
+}
+
+/**
+ * A batch whose placement had no `text` at all removes lines without the model
+ * ever writing the word "delete", and nothing upstream distinguishes that from a
+ * truncated generation. The receipt is where it finds out: this line is printed
+ * only when it happens, so the cost is never paid by an ordinary edit.
+ */
+function omittedDeleteNote(lines: number): string {
+	return `\n\`text\` was omitted, so ${lines} line(s) were deleted. If that was not the intent, send undo: true.`;
 }
 
 async function undoLast(

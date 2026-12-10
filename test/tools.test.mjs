@@ -144,7 +144,56 @@ test("deleting a range and inserting after the last line", async () => {
 	}
 });
 
+test("an omitted `text` deletes, and the receipt says it out loud", async () => {
+	const ws = await workspace("a\nb\nc\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const result = await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[1]) }] });
+		assert.equal(await ws.text(), "a\nc\n");
+		assert.match(plain(result), /`text` was omitted, so 1 line\(s\) were deleted/);
+		assert.match(plain(result), /send undo: true/);
+
+		// The note is actionable, not decorative: the undo it names works.
+		await ws.edit({ path: "a.ts", undo: true });
+		assert.equal(await ws.text(), "a\nb\nc\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a deletion the model spelled out gets no lecture", async () => {
+	const ws = await workspace("a\nb\nc\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const result = await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[1]), text: "" }] });
+		assert.equal(await ws.text(), "a\nc\n");
+		assert.doesNotMatch(plain(result), /omitted/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("an omitted `text` beside real replacements counts only the lines it took", async () => {
+	const ws = await workspace("a\nb\nc\nd\ne\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const result = await ws.edit({
+			path: "a.ts",
+			edits: [
+				{ from: anchorOf(rows[0]), text: "A" },
+				{ from: anchorOf(rows[2]), to: anchorOf(rows[3]) },
+			],
+		});
+		assert.equal(await ws.text(), "A\nb\ne\n");
+		assert.match(plain(result), /so 2 line\(s\) were deleted/);
+		assert.doesNotMatch(plain(result), /so 3 line\(s\)/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("a no-op is reported, and three in a row stop", async () => {
+
 	const ws = await workspace("a\n");
 	try {
 		const rows = rowsOf(await ws.read({ path: "a.ts" }));
