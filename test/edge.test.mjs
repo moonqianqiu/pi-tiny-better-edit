@@ -1,42 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
-import { createJiti } from "jiti";
+import { anchorOf, rowsOf, workspace as makeWorkspace } from "./helpers.mjs";
 
-const jiti = createJiti(import.meta.url);
-const { SnapshotStore } = await jiti.import("../src/snapshot.ts");
-const { createReadTool } = await jiti.import("../src/read.ts");
-const { createEditTool } = await jiti.import("../src/edit.ts");
-
-async function workspace(bytes) {
-	const dir = await mkdtemp(join(tmpdir(), "tiny-edge-"));
-	const file = join(dir, "a.ts");
-	if (bytes !== undefined) await writeFile(file, bytes);
-	const snapshots = new SnapshotStore();
-	const read = createReadTool(snapshots);
-	const edit = createEditTool(snapshots, new Map());
-	const ctx = { cwd: dir };
-	const call = (tool, params) => tool.execute("id", params, undefined, undefined, ctx);
-	return {
-		file,
-		read: (params) => call(read, params),
-		edit: (params) => call(edit, params),
-		text: () => readFile(file, "utf-8"),
-		bytes: () => readFile(file),
-		cleanup: () => rm(dir, { recursive: true, force: true }),
-	};
-}
-
-const rowsOf = (result) =>
-	result.content
-		.map((block) => block.text ?? "")
-		.join("\n")
-		.split("\n")
-		.map((row) => row.replace(/^[+-] /, ""))
-		.filter((row) => /^[0-9a-hjkmnp-tv-z]{3}\u2502/.test(row));
-const anchorOf = (row) => row.slice(0, 3);
+/** Same harness, with a temp dir that says what it is for. */
+const workspace = (bytes) => makeWorkspace(bytes, "tiny-edge-");
 
 test("a classic-Mac file splits on CR and keeps CR", async () => {
 	const ws = await workspace("a\rb\r");

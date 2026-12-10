@@ -1,47 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { createJiti } from "jiti";
-
-const jiti = createJiti(import.meta.url);
-const { SnapshotStore } = await jiti.import("../src/snapshot.ts");
-const { createReadTool } = await jiti.import("../src/read.ts");
-const { createEditTool } = await jiti.import("../src/edit.ts");
-
-async function workspace(initial) {
-	const dir = await mkdtemp(join(tmpdir(), "tiny-edit-"));
-	const file = join(dir, "a.ts");
-	if (initial !== undefined) await writeFile(file, initial, "utf-8");
-	const snapshots = new SnapshotStore();
-	const undo = new Map();
-	const read = createReadTool(snapshots);
-	const edit = createEditTool(snapshots, undo);
-	const ctx = { cwd: dir };
-	const call = (tool, params) => tool.execute("id", params, undefined, undefined, ctx);
-	return {
-		dir,
-		file,
-		call,
-		read: (params) => call(read, params),
-		edit: (params) => call(edit, params),
-		text: async () => readFile(file, "utf-8"),
-		cleanup: () => rm(dir, { recursive: true, force: true }),
-	};
-}
-
-function rowsOf(result) {
-	const text = result.content.map((block) => block.text ?? "").join("\n");
-	return text
-		.split("\n")
-		.map((row) => row.replace(/^[+-] /, "").trimStart())
-		.filter((row) => /^[0-9a-hjkmnp-tv-z]{3}\u2502/.test(row));
-}
-
-function anchorOf(row) {
-	return row.slice(0, 3);
-}
+import { anchorOf, rowsOf, workspace } from "./helpers.mjs";
 
 test("a second read window keeps the anchors from the first", async () => {
 	const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);

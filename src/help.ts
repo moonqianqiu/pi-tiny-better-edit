@@ -24,7 +24,7 @@ Returns \`<path> · <n> lines\` then one row per line:
 
 ## edit
 
-    edit({ path, edits: [{ from, to?, text?, at? }], undo? })
+    edit({ path, edits: [{ from, to?, text?, at? }], undo?, help? })
 
 - \`from\`/\`to\` are inclusive anchors. \`to\` defaults to \`from\` (one line).
 - \`text\` is file content, lines joined by \`\\n\`. Empty \`text\` deletes the range.

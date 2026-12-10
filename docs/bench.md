@@ -2,7 +2,7 @@
 
 Two measurements: what the tools cost in tokens (real tokenizer, real executions), and what a real model spends to finish a task (five tasks, five runs each). Both are reproducible from this repository. Everything here is a point estimate from a small sample — read the caveats before quoting a number.
 
-The headline is in the [README](../README.md): **475 resident tokens against 454**, and **−22% total** across the five-task suite. The rest of this file is how those two numbers were made.
+The headline is in the [README](../README.md): **487 resident tokens against 454**, and **−22% total** across the five-task suite. The rest of this file is how those two numbers were made.
 
 ## 1. Resident prompt and payload
 
@@ -10,7 +10,7 @@ The headline is in the [README](../README.md): **475 resident tokens against 454
 
 | | this plugin | built-in |
 |---|---:|---:|
-| resident prompt (read + edit) | **475** | 454 |
+| resident prompt (read + edit) | **487** | 454 |
 | `read`, 173-line file | 2,277 | 1,702 |
 | `edit` args, one line | 46 | 54 |
 | `edit` result | 56 (diff with new anchors) | 26 (no information) |

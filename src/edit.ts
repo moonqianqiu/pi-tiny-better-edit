@@ -7,7 +7,7 @@ import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { applyEdits, type EditRange } from "./apply.ts";
-import { type Line, assertEditableEncoding, decodeBytes, decodeUtf8, joinLines, statFile, textToLines, writeFileAtomic } from "./bytes.ts";
+import { type Line, assertEditableEncoding, decodeBytes, decodeUtf8, joinLines, statFile, textToLines, withVirtualEmptyLine, writeFileAtomic } from "./bytes.ts";
 import { renderDiff } from "./diff.ts";
 import { ToolError, renderUnknown } from "./errors.ts";
 import { displayPath, resolvePath } from "./paths.ts";
@@ -33,7 +33,7 @@ interface EditParams {
 	help?: boolean;
 }
 
-interface UndoRecord {
+export interface UndoRecord {
 	before: string;
 	/** Digest of the file right after that edit. */
 	afterDigest: string;
@@ -132,123 +132,120 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 				return await withFileMutationQueue(abs, () =>
 					withFileLock(abs, async () => {
 						aborted();
-					if (params.undo) return await undoLast(abs, display, snapshots, undoRecords);
+						if (params.undo) return await undoLast(abs, display, snapshots, undoRecords);
 
-					const snapshot = snapshots.get(abs);
-					if (!snapshot) {
-						throw new ToolError("E_UNKNOWN", `${display} has no anchors in this session.`, {
-							next: `Read ${display} first, then retry with anchors from its rows.`,
+						const snapshot = snapshots.get(abs);
+						if (!snapshot) {
+							throw new ToolError("E_UNKNOWN", `${display} has no anchors in this session.`, {
+								next: `Read ${display} first, then retry with anchors from its rows.`,
+							});
+						}
+
+						const info = await statFile(abs);
+						const buffer = await readFile(abs);
+						assertEditableEncoding(buffer, display);
+						const probe = decodeUtf8(buffer.subarray(0, Math.min(buffer.length, 1 << 20)));
+						if (probe.invalid) {
+							throw new ToolError("E_ENCODING", `${display} is not valid UTF-8; an edit would corrupt it.`, {
+								next: "Convert it to UTF-8 first (for example `iconv -f GB18030 -t UTF-8`), then retry.",
+							});
+						}
+
+						const decodedBefore = decodeBytes(buffer);
+						const before = decodedBefore.lines;
+						const bom = decodedBefore.bom;
+						const current = withVirtualEmptyLine(before);
+
+						const items: EditItem[] = Array.isArray(params.edits) ? params.edits : [];
+						if (items.length === 0) {
+							throw new ToolError("E_BAD_SHAPE", "no `edits` were given.", {
+								next: `Pass edits: [{"from": anchor, "text": "..."}] using anchors from ${display}'s rows.`,
+							});
+						}
+						if (items.length > MAX_EDITS) {
+							throw new ToolError("E_BAD_SHAPE", `${items.length} edits in one call; the limit is ${MAX_EDITS}.`);
+						}
+						assertNoRowsPasted(items);
+
+						const key = loopKey(items);
+						const attempt = attempts.get(abs);
+						if (attempt && attempt.key === key && attempt.count >= 2) {
+							throw new ToolError("E_LOOP", `the same edit was already sent ${attempt.count + 1} times and changed nothing.`);
+						}
+
+						const ranges: EditRange[] = [];
+						for (const item of items) {
+							const from = resolveAnchor(snapshot, current, item.from, snapshots);
+							const toTag = item.to ?? item.from;
+							const to = toTag === item.from ? from : resolveAnchor(snapshot, current, toTag, snapshots);
+							const start = Math.min(from.index, to.index);
+							const end = Math.max(from.index, to.index);
+							ranges.push({
+								start,
+								end,
+								newLines: item.text === undefined ? [] : textToLines(item.text),
+								at: item.at,
+							});
+						}
+
+						aborted();
+						const after = applyEdits(current, ranges);
+						const beforeText = joinLines(before);
+						const afterBody = joinLines(after);
+						const afterText = bom + afterBody;
+
+						if (beforeText === afterBody) {
+							attempts.set(abs, { key, count: (attempt?.count ?? 0) + 1 });
+							throw new ToolError("E_NOOP", `nothing changed in ${display}.`, {
+								next: "The content you sent is already there; read the file if you meant a different line.",
+							});
+						}
+						attempts.delete(abs);
+
+						// Diff first: a write must never succeed and then fail to render.
+						const diff = renderDiff(current, after);
+						const drift = renderDrift(indentDrift(current, ranges));
+
+						aborted();
+						try {
+							await writeFileAtomic(abs, afterText, info.mode);
+						} catch (error) {
+							throw new ToolError("E_IO", `writing ${display} failed: ${(error as Error).message}`, {
+								next: "Check the file on disk before retrying; the edit may have landed.",
+								detail: [`publication: UNKNOWN`],
+							});
+						}
+
+						undoRecords.set(abs, { before: bom + beforeText, afterDigest: digestOf(afterText) });
+
+						snapshots.put({
+							abs,
+							display,
+							lines: after,
+							served: diff.visible,
+							size: Buffer.byteLength(afterText, "utf-8"),
+							dev: info.dev,
+							ino: info.ino,
 						});
-					}
 
-					const info = await statFile(abs);
-					const buffer = await readFile(abs);
-					assertEditableEncoding(buffer, display);
-					const probe = decodeUtf8(buffer.subarray(0, Math.min(buffer.length, 1 << 20)));
-					if (probe.invalid) {
-						throw new ToolError("E_ENCODING", `${display} is not valid UTF-8; an edit would corrupt it.`, {
-							next: "Convert it to UTF-8 first (for example `iconv -f GB18030 -t UTF-8`), then retry.",
-						});
-					}
+						const eolNote = eolShiftNote(beforeText, afterText);
 
-					const decodedBefore = decodeBytes(buffer);
-					const before = decodedBefore.lines;
-					const bom = decodedBefore.bom;
-					const current = before.length === 0 ? [{ text: "", eol: "" as const }] : before;
-
-					const rawEdits = params.edits;
-					const items: EditItem[] = Array.isArray(rawEdits) ? rawEdits : [];
-					if (items.length === 0) {
-						throw new ToolError("E_BAD_SHAPE", "no `edits` were given.", {
-							next: `Pass edits: [{"from": anchor, "text": "..."}] using anchors from ${display}'s rows.`,
-						});
-					}
-					if (items.length > MAX_EDITS) {
-						throw new ToolError("E_BAD_SHAPE", `${items.length} edits in one call; the limit is ${MAX_EDITS}.`);
-					}
-					assertNoRowsPasted(items);
-
-					const key = loopKey(items);
-					const attempt = attempts.get(abs);
-					if (attempt && attempt.key === key && attempt.count >= 2) {
-						throw new ToolError("E_LOOP", `the same edit was already sent ${attempt.count + 1} times and changed nothing.`);
-					}
-
-					const ranges: EditRange[] = [];
-					for (const item of items) {
-						const from = resolveAnchor(snapshot, current, item.from, snapshots);
-						const toTag = item.to ?? item.from;
-						const to = toTag === item.from ? from : resolveAnchor(snapshot, current, toTag, snapshots);
-						const start = Math.min(from.index, to.index);
-						const end = Math.max(from.index, to.index);
-						ranges.push({
-							start,
-							end,
-							newLines: item.text === undefined ? [] : textToLines(item.text),
-							at: item.at,
-						});
-					}
-
-					aborted();
-					const after = applyEdits(current, ranges);
-					const beforeText = joinLines(before);
-					const afterBody = joinLines(after);
-					const afterText = bom + afterBody;
-
-					if (beforeText === afterBody) {
-						attempts.set(abs, { key, count: (attempts.get(abs)?.count ?? 0) + 1 });
-						throw new ToolError("E_NOOP", `nothing changed in ${display}.`, {
-							next: "The content you sent is already there; read the file if you meant a different line.",
-						});
-					}
-					attempts.delete(abs);
-
-					// Diff first: a write must never succeed and then fail to render.
-					const diff = renderDiff(current, after);
-					const drift = renderDrift(indentDrift(current, ranges));
-
-					aborted();
-					try {
-						await writeFileAtomic(abs, afterText, info.mode);
-					} catch (error) {
-						throw new ToolError("E_IO", `writing ${display} failed: ${(error as Error).message}`, {
-							next: "Check the file on disk before retrying; the edit may have landed.",
-							detail: [`publication: UNKNOWN`],
-						});
-					}
-
-					undoRecords.set(abs, { before: bom + beforeText, afterDigest: digestOf(afterText) });
-
-					snapshots.put({
-						abs,
-						display,
-						lines: after,
-						served: diff.visible,
-						size: Buffer.byteLength(afterText, "utf-8"),
-						dev: info.dev,
-						ino: info.ino,
-					});
-
-					const crlfBefore = (beforeText.match(/\r\n/g) ?? []).length;
-					const crlfAfter = (afterText.match(/\r\n/g) ?? []).length;
-					const eolNote =
-						crlfBefore === crlfAfter ? "" : `\n${Math.abs(crlfAfter - crlfBefore)} line ending(s) ${crlfAfter > crlfBefore ? "became CRLF" : "became LF"}`;
-
-					return {
-						content: [
-							{
-								type: "text" as const,
-								text: `edited ${display} (-${diff.removed} +${diff.added})\n${diff.text}${eolNote}${drift ? `\n${drift}` : ""}`,
+						return {
+							content: [
+								{
+									type: "text" as const,
+									text: `edited ${display} (-${diff.removed} +${diff.added})\n${diff.text}${eolNote}${drift ? `\n${drift}` : ""}`,
+								},
+							],
+							details: {
+								path: display,
+								firstChanged: diff.firstChanged,
+								added: diff.added,
+								removed: diff.removed,
+								truncated: diff.truncated,
+								publication: "PUBLISHED" as const,
 							},
-						],
-						details: {
-							path: display,
-							firstChanged: diff.firstChanged,
-							added: diff.added,
-							removed: diff.removed,
-							publication: "PUBLISHED" as const,
-						},
-					};
+						};
 					}),
 				);
 			} catch (error) {
@@ -258,6 +255,18 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 			}
 		},
 	};
+}
+
+/**
+ * Terminators are invisible to the model (`\r` is stripped from every row), so
+ * an edit that moves a line from one ending to another has to say so.
+ */
+function eolShiftNote(beforeText: string, afterText: string): string {
+	const before = (beforeText.match(/\r\n/g) ?? []).length;
+	const after = (afterText.match(/\r\n/g) ?? []).length;
+	if (before === after) return "";
+	const moved = Math.abs(after - before);
+	return `\n${moved} line ending(s) ${after > before ? "became CRLF" : "became LF"}`;
 }
 
 async function undoLast(
@@ -282,7 +291,7 @@ async function undoLast(
 	await writeFileAtomic(abs, record.before, info.mode);
 	undoRecords.delete(abs);
 	const restored: Line[] = decodeBytes(Buffer.from(record.before, "utf-8")).lines;
-	const lines = restored.length === 0 ? [{ text: "", eol: "" as const }] : restored;
+	const lines = withVirtualEmptyLine(restored);
 	snapshots.put({
 		abs,
 		display,

@@ -7,8 +7,8 @@
  */
 
 import { createHash } from "node:crypto";
-import type { Line } from "./bytes.ts";
-import { type AnchorRow, buildAnchorRows, byTag } from "./protocol.ts";
+import { type Line, joinLines } from "./bytes.ts";
+import { type AnchorRow, buildAnchorRows } from "./protocol.ts";
 
 /** Upper bound on remembered rows; least-recently-read files are dropped. */
 const MAX_ROWS = 400_000;
@@ -54,9 +54,7 @@ export class SnapshotStore {
 			const row = rows[index];
 			if (row) tags.set(row.tag, row);
 		}
-		let text = "";
-		for (const line of input.lines) text += line.text + line.eol;
-		const digest = digestOf(text);
+		const digest = digestOf(joinLines(input.lines));
 		// Anchors already served stay valid: a second window of the same content,
 		// or an edit that only touched other lines, must not revoke them. Their
 		// recorded index may go stale; resolve re-finds the line by its own text.
@@ -108,14 +106,12 @@ export class SnapshotStore {
 			const row = rows[index];
 			if (row) tags.set(row.tag, row);
 		}
-		let text = "";
-		for (const line of lines) text += line.text + line.eol;
 		this.files.set(abs, {
 			...entry,
 			lines,
 			rows,
 			tags,
-			digest: digestOf(text),
+			digest: digestOf(joinLines(lines)),
 			at: ++this.tick,
 		});
 	}
@@ -136,13 +132,15 @@ export class SnapshotStore {
 	}
 
 	private evict(): void {
-		while (this.files.size > MAX_FILES || this.rowCount > MAX_ROWS) {
+		let rows = this.rowCount;
+		while (this.files.size > MAX_FILES || rows > MAX_ROWS) {
 			let oldest: FileSnapshot | undefined;
 			for (const file of this.files.values()) {
 				if (!oldest || file.at < oldest.at) oldest = file;
 			}
 			if (!oldest || this.files.size === 1) return;
 			this.files.delete(oldest.abs);
+			rows -= oldest.rows.length;
 		}
 	}
 }

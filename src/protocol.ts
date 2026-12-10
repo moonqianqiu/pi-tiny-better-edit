@@ -15,7 +15,7 @@
 import type { Line } from "./bytes.ts";
 
 const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
-export const ANCHOR_SPACE = ALPHABET.length ** 3; // 32,768
+const ANCHOR_SPACE = ALPHABET.length ** 3; // 32,768
 export const ANCHOR_LENGTH = 3;
 const ANCHOR_PATTERN = new RegExp(`^[${ALPHABET}]{${ANCHOR_LENGTH}}$`);
 export const SEP = "\u2502"; // │
@@ -31,7 +31,7 @@ export interface AnchorRow {
 }
 
 /** FNV-1a, then a final avalanche so short inputs spread well. */
-export function hash32(input: string): number {
+function hash32(input: string): number {
 	let hash = 0x811c9dc5;
 	for (let i = 0; i < input.length; i++) {
 		hash ^= input.charCodeAt(i);
@@ -98,12 +98,6 @@ export function buildAnchorRows(lines: Line[]): AnchorRow[] {
 		rows[i] = { index: i, text, k, groupCount: counts.get(text)!, tag };
 	}
 	return rows;
-}
-
-export function byTag(rows: AnchorRow[]): Map<string, AnchorRow> {
-	const map = new Map<string, AnchorRow>();
-	for (const row of rows) map.set(row.tag, row);
-	return map;
 }
 
 /** A line that still carries a `tag│` prefix, i.e. a row copied instead of its content. */

@@ -102,6 +102,15 @@ export function joinLines(lines: Line[]): string {
 	return out;
 }
 
+/**
+ * An empty file still needs one addressable row, or the model has nothing to
+ * anchor the first write on. Every reader of `lines` uses this, so "empty"
+ * means the same thing in read, edit and undo.
+ */
+export function withVirtualEmptyLine(lines: Line[]): Line[] {
+	return lines.length === 0 ? [{ text: "", eol: "" }] : lines;
+}
+
 /** The terminator new lines at `index` should use. */
 export function eolAt(lines: Line[], index: number): Eol {
 	const line = lines[index];

@@ -62,10 +62,6 @@ export class ToolError extends Error {
 	}
 }
 
-export function isToolError(error: unknown): error is ToolError {
-	return error instanceof ToolError;
-}
-
 /** Anything unexpected still has to reach the model as a readable line. */
 export function renderUnknown(error: unknown): string {
 	const message = error instanceof Error ? error.message : String(error);

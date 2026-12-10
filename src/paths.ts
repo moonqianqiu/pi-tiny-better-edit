@@ -9,7 +9,7 @@ import { isAbsolute, normalize, resolve } from "node:path";
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
-export function normalizeInputPath(input: string): string {
+function normalizeInputPath(input: string): string {
 	let path = input.trim();
 	path = path.replace(UNICODE_SPACES, " ");
 	if (path.startsWith("@")) path = path.slice(1);

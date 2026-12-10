@@ -2,48 +2,14 @@
 // and reads the bytes back, so line terminators, BOMs and the 2000-line cap are
 // checked against what a user's editor would actually leave behind.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createJiti } from "jiti";
+import { plain, rowsOf, workspace as makeWorkspace } from "./helpers.mjs";
 
-const jiti = createJiti(import.meta.url);
-const { SnapshotStore } = await jiti.import("../src/snapshot.ts");
-const { createReadTool } = await jiti.import("../src/read.ts");
-const { createEditTool } = await jiti.import("../src/edit.ts");
-
-async function workspace(bytes) {
-	const dir = await mkdtemp(join(tmpdir(), "tiny-real-"));
-	const file = join(dir, "a.ts");
-	await writeFile(file, bytes);
-	const snapshots = new SnapshotStore();
-	const read = createReadTool(snapshots);
-	const edit = createEditTool(snapshots, new Map());
-	const ctx = { cwd: dir };
-	const call = (tool, params) => tool.execute("id", params, undefined, undefined, ctx);
-	return {
-		dir,
-		read: (params) => call(read, params),
-		edit: (params) => call(edit, params),
-		text: () => readFile(file, "utf-8"),
-		bytes: () => readFile(file),
-		cleanup: () => rm(dir, { recursive: true, force: true }),
-	};
-}
-
-function rowsOf(result) {
-	return result.content
-		.map((block) => block.text ?? "")
-		.join("\n")
-		.split("\n")
-		.map((row) => row.replace(/^[+-] /, "").trimStart())
-		.filter((row) => /^[0-9a-hjkmnp-tv-z]{3}\u2502/.test(row));
-}
-
-function plain(result) {
-	return result.content.map((block) => block.text ?? "").join("\n");
-}
+/** Same harness, with a temp dir that says what it is for. */
+const workspace = (bytes, name = "a.ts") => makeWorkspace(bytes, "tiny-real-", name);
 
 test("a mixed CRLF/LF file keeps each line's own terminator through an edit", async () => {
 	const ws = await workspace("one\r\ntwo\nthree\r\n");
@@ -134,19 +100,16 @@ test("an image comes back as an attachment, not as text rows", async () => {
 		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
 		"base64",
 	);
-	const ws = await mkdtemp(join(tmpdir(), "tiny-img-"));
+	const ws = await workspace(png, "pixel.png");
 	try {
-		await writeFile(join(ws, "pixel.png"), png);
-		const snapshots = new SnapshotStore();
-		const read = createReadTool(snapshots);
-		const result = await read.execute("id", { path: "pixel.png" }, undefined, undefined, { cwd: ws });
+		const result = await ws.read({ path: "pixel.png" });
 		assert.equal(result.content.length, 2);
 		assert.equal(result.content[0].type, "text");
 		assert.match(result.content[0].text, /Read image file/);
 		assert.equal(result.content[1].type, "image");
 		assert.equal(result.content[1].mimeType, "image/png");
 	} finally {
-		await rm(ws, { recursive: true, force: true });
+		await ws.cleanup();
 	}
 });
 

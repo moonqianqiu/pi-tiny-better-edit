@@ -2,6 +2,17 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.2.0 — 2026-12-10
+
+`edit({ help: true })` now works, plus a cleanup pass with no behaviour change.
+
+- **Fixed:** `help` was accepted by `read` but missing from `edit`'s JSON schema, so a model could not ask for the manual through `edit` even though the handler and the docs said it could. The property costs 12 prompt tokens; the resident total is now **487** against the built-in 454.
+- Dead code removed: `byTag` (exported and imported, never called), `isToolError` (never used). `normalizeInputPath`, `hash32` and `ANCHOR_SPACE` are no longer exported — nobody outside their modules used them.
+- "An empty file still has one addressable row" moved to `bytes.withVirtualEmptyLine`, and `edit` (both the edit path and `undo`) now uses it instead of repeating the ternary. One definition of "empty", instead of three.
+- `edit`'s lock callback was indented one level too shallow; realigned. `eolNote` became `eolShiftNote()`, `attempts` reuses the lookup it already had, and `DiffRender.truncated` is now reported in `details` instead of being computed and dropped.
+- `snapshot.ts` uses `joinLines` instead of two hand-rolled concatenation loops.
+- Tests: the `workspace`/`rowsOf`/`plain` helpers that three files each defined now live in `test/helpers.mjs`.
+
 ## 0.1.3 — 2026-12-09
 
 Documentation split, a Chinese README, and the first release published by CI.

@@ -9,7 +9,7 @@
 import { detectSupportedImageMimeTypeFromFile } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
-import { type Line, assertEditableEncoding, decodeBytes, statFile } from "./bytes.ts";
+import { assertEditableEncoding, decodeBytes, statFile, withVirtualEmptyLine } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
 import { renderHelp } from "./help.ts";
 import { displayPath, resolvePath } from "./paths.ts";
@@ -27,10 +27,6 @@ export type ReadBlock = { type: "text"; text: string } | { type: "image"; data: 
 export interface ReadOutcome {
 	blocks: ReadBlock[];
 	lines: number;
-}
-
-function withVirtualEmptyLine(lines: Line[]): Line[] {
-	return lines.length === 0 ? [{ text: "", eol: "" }] : lines;
 }
 
 export async function readFileAsRows(

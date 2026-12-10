@@ -64,4 +64,5 @@ export const editSchema = Type.Object({
 	path: Type.String({ description: "File path" }),
 	edits: Type.Optional(Type.Array(editItemSchema, { description: "Edits, all against the state you read" })),
 	undo: Type.Optional(Type.Boolean({ description: "Revert the last edit of this file" })),
+	help: Type.Optional(Type.Boolean({ description: "Full manual" })),
 });
