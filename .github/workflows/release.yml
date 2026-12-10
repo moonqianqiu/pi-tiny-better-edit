@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to write notes for, e.g. v0.2.1"
+        description: "Existing tag to write notes for"
         required: true
         type: string
       overwrite:

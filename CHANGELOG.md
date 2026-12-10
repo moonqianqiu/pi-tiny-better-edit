@@ -8,7 +8,7 @@ Documentation only: the benchmark claim was too generous, and the README said so
 
 - Re-ran the five-task suite on a stronger model (`deepseek-flash`): 42,331 → 32,292 (−24%), but the built-in no longer *fails* the stale cell — it passes 5/5 by spending 5.6 calls instead of 3.0. The advantage there is cost, not correctness.
 - Outside that cell the two pairs are 23,878 against 22,758 (−4.7%), so 89% of the saving comes from recovery. README now reads "same price on ordinary edits, cheaper when something has already gone wrong" instead of implying a uniform discount.
-- `docs/bench.md` carries both tables and the caveats; `docs/design.md` §6.6 carries the same re-test.
+- `docs/bench.md` carries both tables and the caveats; `docs/design.md` keeps only the inference, so the numbers have one home.
 
 ## 0.2.0 — 2026-12-10
 
