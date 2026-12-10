@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { open, stat } from "node:fs/promises";
 import test from "node:test";
 import { anchorOf, rowsOf, workspace as makeWorkspace } from "./helpers.mjs";
 
@@ -42,6 +43,25 @@ test("a multi-line replacement of an unterminated last line stays unterminated",
 		const rows = rowsOf(await ws.read({ path: "a.ts" }));
 		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[1]), text: "x\ny" }] });
 		assert.equal(await ws.text(), "a\nx\ny");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a file that grew past 100MB is refused by both tools", async () => {
+	// `edit` needs the whole file, a decode and a rewrite, so the cap `read`
+	// applies has to hold here too — otherwise an edit is the one path that loads
+	// a file nobody can read. The file is truncated, not written, so this costs a
+	// stat rather than 100MB of zeros.
+	const ws = await workspace("a\n");
+	try {
+		const anchor = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
+		const handle = await open(ws.file, "r+");
+		await handle.truncate(100 * 1024 * 1024 + 1);
+		await handle.close();
+		await assert.rejects(() => ws.read({ path: "a.ts" }), /E_TOO_LARGE/);
+		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: anchor, text: "b" }] }), /E_TOO_LARGE/);
+		assert.equal((await stat(ws.file)).size, 100 * 1024 * 1024 + 1, "the refusal wrote nothing");
 	} finally {
 		await ws.cleanup();
 	}

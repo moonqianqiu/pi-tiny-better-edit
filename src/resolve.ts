@@ -5,18 +5,16 @@
  *   - the line is where it was            -> use it
  *   - the line moved, content unique      -> silent rebase, zero cost
  *   - the line changed or is now ambiguous -> refuse, and hand back fresh rows
+ *
+ * The index is the whole answer: `edit` re-reads the line it lands on for the
+ * diff, so a match that moved needs no flag of its own — the rebase is silent
+ * because nobody downstream would act on knowing it happened.
  */
-
 import type { Line } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
-import { type AnchorRow, clipLine, hasSameNeighbours, normalizeAnchor, renderRow } from "./protocol.ts";
+import { clipLine, hasSameNeighbours, normalizeAnchor, renderRow } from "./protocol.ts";
 import type { FileSnapshot, SnapshotStore } from "./snapshot.ts";
 
-export interface ResolvedAnchor {
-	index: number;
-	shifted: boolean;
-	row: AnchorRow;
-}
 
 /** Rows around a line index, for an error that has to show the current state. */
 function windowRange(length: number, index: number, radius = 2): { start: number; end: number } {
@@ -42,12 +40,7 @@ function refuse(
 	throw new ToolError(code, message, { detail });
 }
 
-export function resolveAnchor(
-	snapshot: FileSnapshot,
-	current: Line[],
-	rawTag: string,
-	store: SnapshotStore,
-): ResolvedAnchor {
+export function resolveAnchor(snapshot: FileSnapshot, current: Line[], rawTag: string, store: SnapshotStore): number {
 	const tag = normalizeAnchor(rawTag);
 	const row = snapshot.tags.get(tag);
 	if (!row) {
@@ -59,9 +52,7 @@ export function resolveAnchor(
 	}
 
 	const atIndex = current[row.index];
-	if (atIndex && atIndex.text === row.text) {
-		return { index: row.index, shifted: false, row };
-	}
+	if (atIndex && atIndex.text === row.text) return row.index;
 
 	const matches: number[] = [];
 	for (let i = 0; i < current.length; i++) {
@@ -73,24 +64,17 @@ export function resolveAnchor(
 		const indexes = Array.from({ length: Math.max(0, end - start) }, (_, i) => start + i);
 		refuse("E_STALE", `the line at ${tag} changed since you read it.`, current, indexes, store, snapshot.abs);
 	}
-	if (matches.length === 1) {
-		return { index: matches[0], shifted: true, row };
-	}
+	if (matches.length === 1) return matches[0];
 
 	// Identical lines exist. Their content cannot tell them apart, so the
 	// neighbours recorded when the row was served do: a group whose size happens
 	// to be unchanged may still have lost the very line the model meant, and
 	// picking by position then edits a different line without a word.
 	const survivors = matches.filter((index) => hasSameNeighbours(row, current, index));
-	if (survivors.length === 1) {
-		return { index: survivors[0], shifted: survivors[0] !== row.index, row };
-	}
+	if (survivors.length === 1) return survivors[0];
 	// A group that is intact — every copy still has the neighbours it had — keeps
 	// the old rule: the k-th copy is the k-th copy.
-	if (survivors.length === matches.length && row.k < survivors.length) {
-		const pick = survivors[row.k];
-		return { index: pick, shifted: pick !== row.index, row };
-	}
+	if (survivors.length === matches.length && row.k < survivors.length) return survivors[row.k];
 
 	const why =
 		survivors.length === 0

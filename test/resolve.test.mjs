@@ -27,8 +27,8 @@ test("a line that moved is rebased silently", () => {
 	const tag = snapshot.rows[1].tag;
 	const current = [line("new1"), line("new2"), line("first"), line("target")];
 	const resolved = resolveAnchor(snapshot, current, tag, store);
-	assert.equal(resolved.index, 3);
-	assert.equal(resolved.shifted, true);
+	assert.equal(resolved, 3);
+	assert.equal(current[resolved].text, "target");
 });
 
 test("a rejection never hands back a line too long to show", () => {
@@ -92,7 +92,7 @@ test("duplicate lines are disambiguated by occurrence", () => {
 	const { store, snapshot } = snapshotOf([line("}"), line("}"), line("}")]);
 	const second = snapshot.rows[1].tag;
 	const resolved = resolveAnchor(snapshot, snapshot.lines, second, store);
-	assert.equal(resolved.index, 1);
+	assert.equal(resolved, 1);
 });
 
 test("a duplicate line still rebases silently while its neighbours hold", () => {
@@ -101,8 +101,8 @@ test("a duplicate line still rebases silently while its neighbours hold", () => 
 	// The file grew somewhere else; the served line is untouched.
 	const current = [line("z"), ...snapshot.lines.map((row) => line(row.text))];
 	const resolved = resolveAnchor(snapshot, current, tag, store);
-	assert.equal(resolved.index, 4);
-	assert.equal(current[resolved.index].text, "}");
+	assert.equal(resolved, 4);
+	assert.equal(current[resolved].text, "}");
 });
 
 test("a duplicate group that swapped a member refuses instead of editing a stranger", () => {

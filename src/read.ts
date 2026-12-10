@@ -14,7 +14,7 @@ import {
 	resizeImage,
 } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
-import { assertEditableEncoding, decodeBytes, statFile, withVirtualEmptyLine } from "./bytes.ts";
+import { assertEditableEncoding, assertSizeWithinLimit, decodeBytes, statFile, withVirtualEmptyLine } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
 import { renderHelp } from "./help.ts";
 import { displayPath, realPath, resolvePath } from "./paths.ts";
@@ -24,7 +24,6 @@ import type { SnapshotStore } from "./snapshot.ts";
 
 const MAX_LINES = 2000;
 const MAX_PAGE_BYTES = 50 * 1024;
-const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 export type ReadBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
@@ -97,9 +96,7 @@ async function readFileAsRows(
 		if (error.code === "ENOENT") throw new ToolError("E_NOT_FOUND", `${display} does not exist.`);
 		throw error;
 	});
-	if (info.size > MAX_FILE_BYTES) {
-		throw new ToolError("E_TOO_LARGE", `${display} is ${Math.round(info.size / 1024 / 1024)}MB.`);
-	}
+	assertSizeWithinLimit(info.size, display);
 
 	const mimeType = await detectSupportedImageMimeTypeFromFile(abs).catch(() => undefined);
 	if (mimeType) {

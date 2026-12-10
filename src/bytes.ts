@@ -167,6 +167,21 @@ function decodeUtf8(body: Buffer): { text: string; invalid: boolean } {
 }
 
 /**
+ * Files bigger than this are refused by both tools. `read` cannot serve one, and
+ * `edit` needs the same bytes and then a decode and a rewrite, so it can do no
+ * better — and it can only edit what `read` handed anchors for anyway.
+ */
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
+
+/** One refusal for both tools, so a file that is too big reads the same either way. */
+export function assertSizeWithinLimit(size: number, display: string): void {
+	if (size <= MAX_FILE_BYTES) return;
+	throw new ToolError("E_TOO_LARGE", `${display} is ${Math.round(size / 1024 / 1024)}MB.`, {
+		next: "Both tools stop at 100MB; use bash (sed, head) on a file this size.",
+	});
+}
+
+/**
  * Split on LF, treating a preceding CR as part of the terminator, and treat a
  * CR that is not followed by LF as a terminator of its own.
  *

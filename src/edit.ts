@@ -13,6 +13,7 @@ import {
 	type Line,
 	NotInGbk,
 	assertEditableEncoding,
+	assertSizeWithinLimit,
 	decodeBytes,
 	encodeGbk,
 	joinLines,
@@ -172,6 +173,9 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						}
 
 						const info = await statFile(abs);
+						// Same door as `read`: an edit needs the whole file, a decode and a
+						// rewrite, so it cannot serve what a read would have refused.
+						assertSizeWithinLimit(info.size, display);
 						const buffer = await readFile(abs);
 						assertEditableEncoding(buffer, display);
 
@@ -216,8 +220,8 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 							const from = resolveAnchor(snapshot, current, item.from, snapshots);
 							const toTag = item.to ?? item.from;
 							const to = toTag === item.from ? from : resolveAnchor(snapshot, current, toTag, snapshots);
-							const start = Math.min(from.index, to.index);
-							const end = Math.max(from.index, to.index);
+							const start = Math.min(from, to);
+							const end = Math.max(from, to);
 							// `text` absent is the one way this tool shortens a file without
 							// the model having asked for it in words, so count it here, in the
 							// coordinates the edit itself chose. An explicit `text: ""` says
