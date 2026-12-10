@@ -2,6 +2,13 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.3.3 — 2026-12-10
+
+**No ceiling on the pi version.** `>=1.8.0 <2.0.0` was meant as care, but pi went 1.8.0 → 1.9.0 → (soon) 2.0 in days, and a ceiling turns "might be broken" into "cannot be installed" — for users who update pi quickly, that is the worse failure. The range is now `>=1.8.0`. Compatibility is checked where it can be observed, not asserted at install time.
+
+- The dev dependency follows upstream: `^1.9.0`. All 64 tests and all three e2e scenarios pass on 1.9.0.
+- `ci.yml` gained an e2e job, Ubuntu only, that runs the real pi twice: the locked version (what the last release was built against) and `@latest` (what users are running). A failure in the second run means the plugin needs a change, and it should be found here rather than in a session.
+
 ## 0.3.2 — 2026-12-10
 
 The package is unchanged. This release exists so the new publish path runs once in public, instead of first running during a release that matters.

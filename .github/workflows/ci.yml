@@ -34,3 +34,35 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run check
+
+  # One platform only: this spawns pi as a real process, and the paths it
+  # exercises are already covered on both OSes by the unit tests above.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: fetch
+        shell: bash
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin "${GITHUB_REF_NAME}"
+          git checkout --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+      # The version in the lockfile: reproducible, and the one the last release
+      # was actually built against.
+      - name: e2e against the locked pi
+        run: |
+          ./node_modules/.bin/pi --version
+          npm run e2e
+      # And the newest pi, which is what users run: people update pi quickly,
+      # so a break should surface here rather than in someone's session. A
+      # failure in this step means "the plugin needs a change", not "CI is flaky".
+      - name: e2e against the latest pi
+        run: |
+          npm install --no-save @earendil-works/pi-coding-agent@latest
+          ./node_modules/.bin/pi --version
+          npm run e2e

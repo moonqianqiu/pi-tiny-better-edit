@@ -1,6 +1,6 @@
 {
   "name": "pi-tiny-better-edit",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "type": "module",
   "description": "Lean hash-anchored read/edit tools for pi: 3-char anchors, fail-closed recovery, 487 tokens of always-on prompt.",
   "license": "MIT",
@@ -40,11 +40,11 @@
     "prepublishOnly": "npm run check"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": ">=1.8.0 <2.0.0",
+    "@earendil-works/pi-coding-agent": ">=1.8.0",
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@earendil-works/pi-coding-agent": "^1.9.0",
     "@types/node": "22.19.19",
     "jiti": "2.7.0",
     "tiktoken": "^1.0.22",
