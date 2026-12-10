@@ -2,6 +2,17 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.3.6 — 2026-12-10
+
+**A re-read could hand an anchor you were holding to a different line.** `read` built its rows with `buildAnchorRows` directly — the one place in the plugin that did not pin the previous generation; the store's `rowsFor` does, since 0.3.4. Two lines that hash to the same 3-character tag are enough (a birthday collision in a 32,768-tag space): with one of them alone in the file it owns the tag, and re-reading after the other was inserted above it gave that tag to the newcomer. The anchor kept working and edited the wrong line. The regression pins a real pair — `line 18` and `line 141` both hash to `qez` — asserts they still collide, then fails on the old code at "the line the model holds keeps its tag".
+
+- **A bare CR ends a line now.** `\r\n`, `\n` and a `\r` with no LF after it are one rule: each ends a line, and the terminator is written back as it was found. It used to stay inside the line and reach the model, so copying that row back split it in two. Same reading as the built-in `edit`'s `normalizeToLF`, and stricter than the built-in `read`, which hands the CR over. Files that really do hold lone CRs — progress output redirected to a file, `50%\r100%\n` — now show more rows than before, which is what every editor shows too.
+- **`at` means nothing on an empty file.** `at: "after"` there wrote a leading blank line (`"\nfirst"`), and `at: "before"` printed a row the file does not have, whose anchor could only fail afterwards. Both sides of the placeholder row now mean "this is the first line": identical bytes and identical receipt to sending no `at`, and two edits that both claim that row get `E_OVERLAP` instead of one silently winning.
+- **`edit` shares `read`'s 100MB cap.** It reads the whole file, decodes and rewrites it, so it could do no better — and it can only edit what a read handed anchors for. One guard in `bytes.ts`, tested on a file truncated to 100MB + 1 byte.
+- **The endings note counts both carriage forms.** It used to count only CRLF, so an edit that moved a line to a bare CR changed the bytes in silence; it now says `became CR` too.
+- `resolveAnchor` returns the line index and nothing else — `row` and `shifted` had no reader outside the tests, and the rebase is silent by design. `adopt` delegates to `put` rather than merging tags by hand; `read`'s two `limit` refusals are one.
+- **`docs/development.md` now says how to settle a behaviour question**: the built-in tool first (`dist/core/tools/`), then the other anchor plugins ([plugins.md](docs/plugins.md)), then decide and record what would reverse it. Guessing produced a third behaviour nobody else had — the bare-CR rule above.
+
 ## 0.3.5 — 2026-12-10
 
 **A batch sent bottom-up edited a line nobody named.** `applyEdits` checked overlap in coordinate order but applied in submission order, reversed — the same thing only when the model happened to submit ascending. A batch written from the bottom of the file up drifted on every earlier edit that changed the line count, and landed on a neighbour. It now applies the sorted placements. The test meant to cover this used two 1:1 replacements, so it could never fail; the new one submits bottom-up with a line-count change, and fails against the old code.
