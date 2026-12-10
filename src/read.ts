@@ -14,7 +14,7 @@ import { ToolError } from "./errors.ts";
 import { renderHelp } from "./help.ts";
 import { displayPath, resolvePath } from "./paths.ts";
 import { READ_DESCRIPTION, READ_GUIDELINES, READ_SNIPPET, readSchema } from "./prompt.ts";
-import { buildAnchorRows, normalizeAnchor, renderRow } from "./protocol.ts";
+import { SEP, buildAnchorRows, normalizeAnchor, renderRow } from "./protocol.ts";
 import type { SnapshotStore } from "./snapshot.ts";
 
 export const MAX_LINES = 2000;
@@ -74,8 +74,8 @@ export async function readFileAsRows(
 
 	let start = 0;
 	if (typeof offset === "string") {
-		const raw = offset.includes("\u2502") ? offset.slice(0, offset.indexOf("\u2502")) : offset;
-		const anchor = normalizeAnchor(raw);
+		// A pasted row is "tag│content"; only the tag part is the anchor.
+		const anchor = normalizeAnchor(offset.split(SEP)[0]);
 		const row = rows.find((candidate) => candidate.tag === anchor);
 		if (!row) throw new ToolError("E_UNKNOWN", `${anchor} is not an anchor of ${display}.`);
 		start = row.index;
@@ -101,8 +101,13 @@ export async function readFileAsRows(
 		const body = size > MAX_LINE_BYTES ? `[line is ${Math.round(size / 1024)}KB, too long to show]` : line.text;
 		const rendered = renderRow(rows[i], body);
 		const cost = Buffer.byteLength(rendered, "utf-8") + 1;
-		if (shown >= MAX_LINES || (bytes + cost > MAX_BYTES && shown > 0)) {
-			cutBy = shown >= MAX_LINES ? "lines" : "bytes";
+		if (shown >= MAX_LINES) {
+			cutBy = "lines";
+			break;
+		}
+		// The first row is always shown, even if it alone is bigger than the window.
+		if (shown > 0 && bytes + cost > MAX_BYTES) {
+			cutBy = "bytes";
 			break;
 		}
 		served.push(rendered);
@@ -163,12 +168,7 @@ export function createReadTool(snapshots: SnapshotStore) {
 				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
 			}
 			const outcome = await readFileAsRows(params.path, params.offset, params.limit, ctx.cwd, snapshots);
-			const content = outcome.blocks.map((block) =>
-				block.type === "image"
-					? { type: "image" as const, data: block.data, mimeType: block.mimeType }
-					: { type: "text" as const, text: block.text },
-			);
-			return { content, details: { lines: outcome.lines } };
+			return { content: outcome.blocks, details: { lines: outcome.lines } };
 		},
 	};
 }

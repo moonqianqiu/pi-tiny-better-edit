@@ -83,17 +83,19 @@ export function buildAnchorRows(lines: Line[]): AnchorRow[] {
 		const k = seen.get(text) ?? 0;
 		seen.set(text, k + 1);
 		const identity = `${k}\u0000${text}`;
-		let salt = 0;
 		let tag = "";
-		for (;;) {
-			tag = encodeAnchor(hash32(`${identity}\u0000${salt}`));
-			const owner = taken.get(tag);
-			if (owner === undefined) {
-				taken.set(tag, identity);
+		for (let salt = 0; ; salt++) {
+			const candidate = encodeAnchor(hash32(`${identity}\u0000${salt}`));
+			const owner = taken.get(candidate);
+			if (owner === identity) {
+				tag = candidate;
 				break;
 			}
-			if (owner === identity) break;
-			salt++;
+			if (owner === undefined) {
+				taken.set(candidate, identity);
+				tag = candidate;
+				break;
+			}
 		}
 		rows[i] = { index: i, text, k, groupCount: counts.get(text)!, tag };
 	}

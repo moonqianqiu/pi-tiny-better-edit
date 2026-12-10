@@ -42,23 +42,16 @@ const DEFAULT_NEXT: Record<ErrorCode, string> = {
 export class ToolError extends Error {
 	readonly code: ErrorCode;
 	readonly detail: string[];
-	readonly next: string;
 
 	constructor(code: ErrorCode, message: string, init: ToolErrorInit = {}) {
-		// The message the host prints is the message the model reads, so the code
-		// and the next step are part of it.
+		// The message the host prints is the message the model reads, so the code,
+		// the next step and the rows all have to be part of it.
 		const next = init.next ?? DEFAULT_NEXT[code];
 		const detail = init.detail ?? [];
 		super([`${code}: ${message}`, next, ...detail].join("\n"));
 		this.name = "ToolError";
 		this.code = code;
 		this.detail = detail;
-		this.next = next;
-	}
-
-	/** Two-line rendering plus detail rows. */
-	render(): string {
-		return this.message;
 	}
 }
 

@@ -7,7 +7,19 @@ import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { applyEdits, type EditRange } from "./apply.ts";
-import { type Encoding, type Line, NotInGbk, assertEditableEncoding, decodeBytes, encodeGbk, joinLines, statFile, textToLines, withVirtualEmptyLine, writeFileAtomic } from "./bytes.ts";
+import {
+	type Encoding,
+	type Line,
+	NotInGbk,
+	assertEditableEncoding,
+	decodeBytes,
+	encodeGbk,
+	joinLines,
+	statFile,
+	textToLines,
+	withVirtualEmptyLine,
+	writeFileAtomic,
+} from "./bytes.ts";
 import { renderDiff } from "./diff.ts";
 import { ToolError, renderUnknown } from "./errors.ts";
 import { displayPath, resolvePath } from "./paths.ts";
@@ -154,18 +166,14 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 							// Two different failures, two different sentences: "it is GBK but
 							// one byte pair is non-canonical" is not the same news as "this is
 							// not text we can write".
-							const odd = decodedBefore.gbkNote === "round-trip";
-							throw new ToolError(
-								"E_ENCODING",
-								odd
-									? `${display} decodes as GBK but would not encode back to the same bytes, so an edit could alter it.`
-									: `${display} is neither UTF-8 nor GBK; an edit would corrupt it.`,
-								{
-									next: odd
-										? "It likely holds a non-canonical U+3000; convert it to UTF-8 first, then retry."
-										: "Convert it to UTF-8 first (for example `iconv -f GB18030 -t UTF-8`), then retry.",
-								},
-							);
+							if (decodedBefore.gbkNote === "round-trip") {
+								throw new ToolError("E_ENCODING", `${display} decodes as GBK but would not encode back to the same bytes, so an edit could alter it.`, {
+									next: "It likely holds a non-canonical U+3000; convert it to UTF-8 first, then retry.",
+								});
+							}
+							throw new ToolError("E_ENCODING", `${display} is neither UTF-8 nor GBK; an edit would corrupt it.`, {
+								next: "Convert it to UTF-8 first (for example `iconv -f GB18030 -t UTF-8`), then retry.",
+							});
 						}
 						const before = decodedBefore.lines;
 						const bom = decodedBefore.bom;
@@ -243,7 +251,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 							display,
 							lines: after,
 							served: diff.visible,
-							size: Buffer.byteLength(afterText, "utf-8"),
+							size: bytesToWrite.length,
 							dev: info.dev,
 							ino: info.ino,
 						});
@@ -283,8 +291,8 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
  * silently switching the file to another encoding would change what every other
  * tool in the session reads back.
  */
-function encodeFor(text: string, encoding: Encoding, display: string): string | Buffer {
-	if (encoding === "utf-8") return text;
+function encodeFor(text: string, encoding: Encoding, display: string): Buffer {
+	if (encoding === "utf-8") return Buffer.from(text, "utf-8");
 	try {
 		return encodeGbk(text);
 	} catch (error) {

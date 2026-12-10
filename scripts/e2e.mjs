@@ -21,7 +21,7 @@ import { dirname, join, resolve } from "node:path";
  * A path to something to spawn, not necessarily a program: the npm package
  * ships a CLI with a shebang, which Windows cannot execute on its own. Running
  * it through the current node sidesteps that, and means e2e no longer needs the
- * 130 MB local pi checkout — the dev dependency is the same 1.8.0.
+ * 130 MB local pi checkout — the dev dependency is the same pi.
  */
 function piCommand() {
 	if (process.env.PI_BIN) return { command: process.env.PI_BIN, prefix: [] };

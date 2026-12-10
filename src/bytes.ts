@@ -48,13 +48,15 @@ function startsWith(buffer: Buffer, prefix: Buffer): boolean {
 
 /** UTF-16/32 would be corrupted by an edit, so they are refused up front. */
 export function assertEditableEncoding(buffer: Buffer, path: string): void {
-	if (startsWith(buffer, UTF32_LE) || startsWith(buffer, UTF32_BE)) {
-		throw new ToolError("E_ENCODING", `${path} is UTF-32; editing would corrupt it.`, {
-			next: "Convert it to UTF-8 first, then retry.",
-		});
-	}
-	if (startsWith(buffer, UTF16_LE) || startsWith(buffer, UTF16_BE)) {
-		throw new ToolError("E_ENCODING", `${path} is UTF-16; editing would corrupt it.`, {
+	// UTF-32 first: its BOMs start with the UTF-16 ones, so the other order
+	// would report a UTF-32 file as UTF-16.
+	const refused: [name: string, boms: Buffer[]][] = [
+		["UTF-32", [UTF32_LE, UTF32_BE]],
+		["UTF-16", [UTF16_LE, UTF16_BE]],
+	];
+	for (const [name, boms] of refused) {
+		if (!boms.some((bom) => startsWith(buffer, bom))) continue;
+		throw new ToolError("E_ENCODING", `${path} is ${name}; editing would corrupt it.`, {
 			next: "Convert it to UTF-8 first, then retry.",
 		});
 	}
@@ -80,7 +82,7 @@ export function decodeBytes(buffer: Buffer): Decoded {
 	};
 }
 
-export type GbkProbe = { text: string } | { failure: "decode" | "round-trip" };
+type GbkProbe = { text: string } | { failure: "decode" | "round-trip" };
 
 /**
  * GBK is only accepted when the bytes survive a round trip unchanged: decode,
@@ -88,7 +90,7 @@ export type GbkProbe = { text: string } | { failure: "decode" | "round-trip" };
  * wrong guess would be written back as corruption, and the file would look
  * fine until someone opened it in another editor.
  */
-export function probeGbk(body: Buffer): GbkProbe {
+function probeGbk(body: Buffer): GbkProbe {
 	let text: string;
 	try {
 		text = new TextDecoder("gbk", { fatal: true }).decode(body);
@@ -156,7 +158,7 @@ export function encodeGbk(text: string): Buffer {
 	return Buffer.from(bytes);
 }
 
-export function decodeUtf8(body: Buffer): { text: string; invalid: boolean } {
+function decodeUtf8(body: Buffer): { text: string; invalid: boolean } {
 	try {
 		return { text: new TextDecoder("utf-8", { fatal: true }).decode(body), invalid: false };
 	} catch {
@@ -230,7 +232,7 @@ export function textToLines(text: string): string[] {
 	return parts;
 }
 
-export interface FileStat {
+interface FileStat {
 	size: number;
 	mode: number;
 	dev: number;
@@ -258,13 +260,13 @@ export async function statFile(abs: string): Promise<FileStat> {
 }
 
 /** temp file + fsync + rename, so a reader never sees a half-written file. */
-export async function writeFileAtomic(abs: string, content: string | Buffer, mode: number): Promise<void> {
+export async function writeFileAtomic(abs: string, content: Buffer, mode: number): Promise<void> {
 	const directory = dirname(abs);
 	const temp = join(directory, `.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`);
 	let handle: Awaited<ReturnType<typeof open>> | undefined;
 	try {
 		handle = await open(temp, "wx", mode & 0o777);
-		await handle.writeFile(content, "utf-8");
+		await handle.writeFile(content);
 		await handle.sync();
 		await handle.close();
 		handle = undefined;

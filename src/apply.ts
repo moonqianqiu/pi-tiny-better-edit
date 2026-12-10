@@ -40,6 +40,8 @@ export function applyEdits(lines: Line[], ranges: EditRange[]): Line[] {
 	for (let i = 1; i < sorted.length; i++) {
 		const previous = sorted[i - 1];
 		const current = sorted[i];
+		// The second clause catches two insertions at one point: their order would
+		// be an accident of sorting, and the model cannot predict it.
 		if (current.start < previous.end || (current.start === previous.start && current.end === previous.end)) {
 			throw new ToolError("E_OVERLAP", `${previous.label} and ${current.label} overlap.`, {
 				next: "Merge them into one edit, or target disjoint lines.",

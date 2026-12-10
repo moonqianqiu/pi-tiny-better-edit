@@ -19,7 +19,7 @@ export interface ResolvedAnchor {
 }
 
 /** Rows around a line index, for an error that has to show the current state. */
-export function windowRange(length: number, index: number, radius = 2): { start: number; end: number } {
+function windowRange(length: number, index: number, radius = 2): { start: number; end: number } {
 	const start = Math.max(0, Math.min(index, Math.max(0, length - 1)) - radius);
 	return { start, end: Math.min(length, start + radius * 2 + 1) };
 }
