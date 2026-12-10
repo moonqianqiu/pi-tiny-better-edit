@@ -50,7 +50,7 @@ d2x│export function total(items) {
 - The 3 characters before `│` are the anchor. No line numbers: an anchor is the address, so nothing rots when lines shift.
 - `offset` is 1-based and also accepts an anchor.
 - 2000 lines / 50 KB cap with a continuation hint; a single oversized line keeps its anchor and is replaced as a placeholder.
-- Images come back as attachments. Binary, directories, and UTF-16/32 are refused.
+- Images come back as attachments, fitted to the model's own limits (an oversized one is resized and the row says by how much; a model that cannot see images still gets the file). Binary, directories, and UTF-16/32 are refused.
 
 ## edit
 

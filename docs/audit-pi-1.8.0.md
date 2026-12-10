@@ -11,7 +11,7 @@
 | # | 行为 | 内置做法 | 我们的做法 |
 |---|---|---|---|
 | R1 | 路径归一 | 去 `@` 前缀、展开 `~`、Unicode 空格（U+00A0 / U+202F 等）归一 | 同；自行实现约 20 行 |
-| R2 | 图片 | 探测 JPEG/PNG/GIF/WebP/BMP，返回 image 块 + 尺寸说明；模型不支持图片时给 note | **有意偏离**：只探测类型，原样 base64 返回。`processImage` 在 `dist` 内部、未从包导出，零依赖约束下不重写缩放；代价是大图按原尺寸计入 token（见下） |
+| R2 | 图片 | 探测 JPEG/PNG/GIF/WebP/BMP，返回 image 块 + 尺寸说明；模型不支持图片时给 note | 同：BMP 先用 `convertToPng` 转码，再按 `ctx.model.inputLimits.images.resize`（缺省 2000×2000 / 4.5MB）调 `resizeImage`，缩放后附 `formatDimensionNote`；模型 `input` 不含 `image` 时 `details.imageUnsupportedByModel`。内置的 `processImage` 未导出，但它是这三个公开函数加一段转码判断，行为可复刻。唯一差异：`resizeImage` 返回 null（压不到限制内或 Photon 不可用）时只给一句说明、不给图——原图必然超过刚失败的那个限制 |
 | R3 | 二进制 | 无 NUL 检查，按文本兜底 | 收紧：含 NUL 字节 → 拒绝并提示用 bash |
 | R4 | 截断 | 2000 行 / 50KB 头部截断，附 `[Showing lines A-B of N. Use offset=X to continue.]` | 自写截断（未复用 `truncateHead`），文案同款，超字节时多一句 `(50KB limit)` |
 | R5 | 首行超限 | 提示 `Use bash: sed -n 'Np' …` | 显示带锚点的占位行（`[line is 12KB, too long to show]`），仍可整行替换；没有内置那句 bash 提示 |
@@ -50,13 +50,13 @@
 
 ## 4. 实际复用的公开 API
 
-运行时导入只有两个：`withFileMutationQueue`（edit 的进程内队列）、`detectSupportedImageMimeTypeFromFile`（图片类型探测）。
+运行时导入五个，全部在包根公开：`withFileMutationQueue`（edit 的进程内队列）、`detectSupportedImageMimeTypeFromFile` / `convertToPng` / `resizeImage` / `formatDimensionNote`（图片路径，见 R2）。
 
 审计时列为"应复用"、最终**没有**采用的，逐个说明原因：
 
 - `truncateHead` / `DEFAULT_MAX_LINES` / `DEFAULT_MAX_BYTES` / `formatSize`：截断要带锚点续读提示，文案自己写更省 token，也免得跟着上游数值变；
 - `generateDiffString` / `generateUnifiedPatch`：内置的 diff 不携带新锚点，而这正是"免二次 read"的全部来源；
-- `resizeImage` / `formatDimensionNote`：未从包导出，见 R2；
+- `processImage`：未从包导出（内部模块），由上面三个公开函数拼出，见 R2；
 - `StringEnum`：参数用 typebox 直接表达。
 
 不引用 `dist/core/tools/path-utils.js` 等内部模块：路径归一自己写，避免与私有实现耦合。

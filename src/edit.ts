@@ -227,7 +227,8 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						attempts.delete(abs);
 
 						// Diff first: a write must never succeed and then fail to render.
-						const diff = renderDiff(current, after);
+						const afterRows = snapshots.rowsFor(abs, after);
+						const diff = renderDiff(current, after, afterRows);
 						const drift = renderDrift(indentDrift(current, ranges));
 
 						// Encoding is decided before the write attempt: a character the
@@ -251,6 +252,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 							abs,
 							display,
 							lines: after,
+							rows: afterRows,
 							served: diff.visible,
 						});
 

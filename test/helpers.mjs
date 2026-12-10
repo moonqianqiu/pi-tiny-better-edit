@@ -15,7 +15,7 @@ const { SnapshotStore } = await jiti.import("../src/snapshot.ts");
 const { createReadTool } = await jiti.import("../src/read.ts");
 const { createEditTool } = await jiti.import("../src/edit.ts");
 
-export async function workspace(initial, prefix = "tiny-edit-", name = "a.ts") {
+export async function workspace(initial, prefix = "tiny-edit-", name = "a.ts", model = undefined) {
 	const dir = await mkdtemp(join(tmpdir(), prefix));
 	const file = join(dir, name);
 	if (initial !== undefined) await writeFile(file, initial);
@@ -23,7 +23,7 @@ export async function workspace(initial, prefix = "tiny-edit-", name = "a.ts") {
 	const undo = new Map();
 	const read = createReadTool(snapshots);
 	const edit = createEditTool(snapshots, undo);
-	const ctx = { cwd: dir };
+	const ctx = { cwd: dir, model };
 	const call = (tool, params) => tool.execute("id", params, undefined, undefined, ctx);
 	return {
 		dir,

@@ -108,3 +108,33 @@ test("the last line that still fits gets an anchor", () => {
 	assert.equal(rows.length, 32_768);
 	assert.equal(new Set(rows.map((row) => row.tag)).size, 32_768);
 });
+
+test("a rebuild keeps a tag for the same line and never hands it to other content", () => {
+	// Re-reading is the common case: the same content must get the same tags, or
+	// every second read would cost the model its anchors.
+	const previous = buildAnchorRows([line("}"), line("a"), line("}"), line("b")]);
+	const same = buildAnchorRows([line("}"), line("a"), line("}"), line("b")], previous);
+	assert.deepEqual(
+		same.map((row) => row.tag),
+		previous.map((row) => row.tag),
+	);
+
+	// Every line replaced: no old tag may come back, because it would mean a line
+	// the model never saw.
+	const replaced = buildAnchorRows([line("x"), line("y"), line("z"), line("w")], previous);
+	const old = new Set(previous.map((row) => row.tag));
+	assert.equal(
+		replaced.filter((row) => old.has(row.tag)).length,
+		0,
+	);
+});
+
+test("a duplicate inserted ahead does not move an anchor onto different content", () => {
+	const previous = buildAnchorRows([line("a"), line("}"), line("b"), line("}")]);
+	const inserted = buildAnchorRows([line("}"), line("a"), line("}"), line("b"), line("}")], previous);
+	const byTag = new Map(inserted.map((row) => [row.tag, row.text]));
+	for (const row of previous) {
+		const text = byTag.get(row.tag);
+		if (text !== undefined) assert.equal(text, row.text, `${row.tag} changed meaning`);
+	}
+});

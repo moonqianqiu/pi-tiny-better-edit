@@ -4,7 +4,7 @@
  */
 
 import type { Line } from "./bytes.ts";
-import { buildAnchorRows, renderRow } from "./protocol.ts";
+import { type AnchorRow, buildAnchorRows, renderRow } from "./protocol.ts";
 
 const MAX_ROWS = 200;
 
@@ -18,7 +18,11 @@ export interface DiffRender {
 	truncated: boolean;
 }
 
-export function renderDiff(before: Line[], after: Line[], context = 1): DiffRender {
+/**
+ * `afterRows` is built by the caller and used here as-is: the rows this diff
+ * prints are the rows the edit stores, so they must be one build, not two.
+ */
+export function renderDiff(before: Line[], after: Line[], afterRows: AnchorRow[], context = 1): DiffRender {
 	let prefix = 0;
 	while (prefix < before.length && prefix < after.length && before[prefix].text === after[prefix].text) prefix++;
 
@@ -35,7 +39,6 @@ export function renderDiff(before: Line[], after: Line[], context = 1): DiffRend
 	const afterEnd = Math.min(after.length, after.length - suffix + context);
 
 	const beforeRows = buildAnchorRows(before);
-	const afterRows = buildAnchorRows(after);
 	const lines: string[] = [];
 	const visible: number[] = [];
 

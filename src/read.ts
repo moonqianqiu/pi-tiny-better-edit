@@ -6,8 +6,13 @@
  * hint, image attachments, and the "beyond end of file" message.
  */
 
-import { detectSupportedImageMimeTypeFromFile } from "@earendil-works/pi-coding-agent";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+	type ExtensionContext,
+	convertToPng,
+	detectSupportedImageMimeTypeFromFile,
+	formatDimensionNote,
+	resizeImage,
+} from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { assertEditableEncoding, decodeBytes, statFile, withVirtualEmptyLine } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
@@ -24,18 +29,66 @@ const MAX_LINE_BYTES = 50 * 1024;
 
 export type ReadBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
+/** Formats every provider takes inline; anything else is transcoded first. */
+const INLINE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
 export interface ReadOutcome {
 	blocks: ReadBlock[];
 	lines: number;
+	/** Set when an image went to a model that cannot read one. */
+	imageUnsupportedByModel?: string;
+}
+
+/**
+ * The image half of `read`. A picture that arrives at 4000px burns tokens on
+ * detail the model cannot use, and one the provider rejects costs a whole turn,
+ * so this mirrors the built-in path: transcode what has to be transcoded, fit
+ * the image to the model's limits, and say what was changed.
+ */
+async function imageBlocks(
+	buffer: Buffer,
+	mimeType: string,
+	display: string,
+	model: Pick<ExtensionContext, "model">["model"],
+): Promise<ReadBlock[]> {
+	let bytes: Uint8Array = buffer;
+	let mime = mimeType;
+	let convertedFrom: string | undefined;
+	if (!INLINE_MIME.has(mimeType)) {
+		// BMP sniffs as an image but no provider accepts it inline.
+		const png = await convertToPng(buffer.toString("base64"), mimeType);
+		if (!png) return [{ type: "text", text: `Read image file [${display}] [${mimeType}]\n[Not shown: no inline format for it.]` }];
+		bytes = Buffer.from(png.data, "base64");
+		mime = png.mimeType;
+		convertedFrom = mimeType;
+	}
+
+	const resized = await resizeImage(bytes, mime, model?.inputLimits?.images?.resize);
+	if (!resized) {
+		// Either the image cannot be squeezed under the limit or the resizer is
+		// unavailable. Sending the original would exceed the very limit that failed.
+		return [{ type: "text", text: `Read image file [${display}] [${mime}]\n[Not shown: it could not be resized under the inline limit.]` }];
+	}
+
+	const hints: string[] = [];
+	if (convertedFrom) hints.push(`[Image converted from ${convertedFrom} to ${resized.mimeType}.]`);
+	const dimension = formatDimensionNote(resized);
+	if (dimension) hints.push(dimension);
+	const header = `Read image file [${display}] [${resized.mimeType}]`;
+	return [
+		{ type: "text", text: hints.length > 0 ? `${header}\n${hints.join("\n")}` : header },
+		{ type: "image", data: resized.data, mimeType: resized.mimeType },
+	];
 }
 
 export async function readFileAsRows(
 	rawPath: string,
 	offset: number | string | undefined,
 	limit: number | undefined,
-	cwd: string,
+	ctx: Pick<ExtensionContext, "cwd" | "model">,
 	snapshots: SnapshotStore,
 ): Promise<ReadOutcome> {
+	const cwd = ctx.cwd;
 	const abs = resolvePath(rawPath, cwd);
 	const display = displayPath(abs, cwd);
 
@@ -49,14 +102,9 @@ export async function readFileAsRows(
 
 	const mimeType = await detectSupportedImageMimeTypeFromFile(abs).catch(() => undefined);
 	if (mimeType) {
-		const buffer = await readFile(abs);
-		return {
-			blocks: [
-				{ type: "text", text: `Read image file [${display}] [${mimeType}]` },
-				{ type: "image", data: buffer.toString("base64"), mimeType },
-			],
-			lines: 0,
-		};
+		const blocks = await imageBlocks(await readFile(abs), mimeType, display, ctx.model);
+		const unsupported = ctx.model && !ctx.model.input.includes("image") ? ctx.model.id : undefined;
+		return { blocks, lines: 0, imageUnsupportedByModel: unsupported };
 	}
 
 	const buffer = await readFile(abs);
@@ -139,6 +187,7 @@ export async function readFileAsRows(
 		abs,
 		display,
 		lines,
+		rows,
 		served: Array.from({ length: shown }, (_, i) => start + i),
 	});
 
@@ -164,8 +213,13 @@ export function createReadTool(snapshots: SnapshotStore) {
 			if (params.help) {
 				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
 			}
-			const outcome = await readFileAsRows(params.path, params.offset, params.limit, ctx.cwd, snapshots);
-			return { content: outcome.blocks, details: { lines: outcome.lines } };
+			const outcome = await readFileAsRows(params.path, params.offset, params.limit, ctx, snapshots);
+			return {
+				content: outcome.blocks,
+				details: outcome.imageUnsupportedByModel
+					? { lines: outcome.lines, imageUnsupportedByModel: outcome.imageUnsupportedByModel }
+					: { lines: outcome.lines },
+			};
 		},
 	};
 }

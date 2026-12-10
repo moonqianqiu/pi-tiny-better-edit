@@ -72,6 +72,11 @@ export function normalizeAnchor(value: string): string {
 	return value.trim().toLowerCase();
 }
 
+/** What a tag names: the content, and which copy of it (`k`). */
+function identityOf(k: number, text: string): string {
+	return `${k}\u0000${text}`;
+}
+
 /**
  * Build anchors for a whole file. Deterministic for the same line array, so a
  * snapshot can be rebuilt and compared without storing tags.
@@ -82,8 +87,14 @@ export function normalizeAnchor(value: string): string {
  * Salting needs a free tag, so the space is also the line limit: past it the
  * search could never succeed, and an unbounded loop there would hang the agent
  * with no error and no way for the abort signal to fire.
+ *
+ * `previous` keeps a tag naming the same line it named for the model: an
+ * inserted duplicate shifts `k` of every copy behind it, so a rebuild would
+ * otherwise hand the old tag to different content and edit a line the model
+ * never saw. Pinning the old identity makes such a tag salt to a fresh one
+ * instead; unchanged lines match their identity and keep their tag.
  */
-export function buildAnchorRows(lines: Line[]): AnchorRow[] {
+export function buildAnchorRows(lines: Line[], previous: readonly AnchorRow[] = []): AnchorRow[] {
 	if (lines.length > ANCHOR_SPACE) {
 		throw new ToolError(
 			"E_TOO_LARGE",
@@ -93,12 +104,13 @@ export function buildAnchorRows(lines: Line[]): AnchorRow[] {
 	}
 	const seen = new Map<string, number>();
 	const taken = new Map<string, string>();
+	for (const row of previous) taken.set(row.tag, identityOf(row.k, row.text));
 	const rows: AnchorRow[] = new Array(lines.length);
 	for (let i = 0; i < lines.length; i++) {
 		const text = lines[i].text;
 		const k = seen.get(text) ?? 0;
 		seen.set(text, k + 1);
-		const identity = `${k}\u0000${text}`;
+		const identity = identityOf(k, text);
 		let tag = "";
 		for (let salt = 0; ; salt++) {
 			const candidate = encodeAnchor(hash32(`${identity}\u0000${salt}`));
@@ -111,6 +123,13 @@ export function buildAnchorRows(lines: Line[]): AnchorRow[] {
 				taken.set(candidate, identity);
 				tag = candidate;
 				break;
+			}
+			if (taken.size === ANCHOR_SPACE) {
+				throw new ToolError(
+					"E_TOO_LARGE",
+					`all ${ANCHOR_SPACE} anchors are taken, so this file cannot be re-anchored.`,
+					{ next: "Read it again in a fresh session, or use another tool for it." },
+				);
 			}
 		}
 		rows[i] = {

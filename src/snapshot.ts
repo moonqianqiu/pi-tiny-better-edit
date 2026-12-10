@@ -33,10 +33,12 @@ export class SnapshotStore {
 		abs: string;
 		display: string;
 		lines: Line[];
+		/** Anchors already built for `lines`; built here when the caller has none. */
+		rows?: AnchorRow[];
 		/** Line indexes the model has just been shown; those rows become anchorable. */
 		served: readonly number[];
 	}): FileSnapshot {
-		const rows = buildAnchorRows(input.lines);
+		const rows = input.rows ?? this.rowsFor(input.abs, input.lines);
 		const tags = new Map<string, AnchorRow>();
 		for (const index of input.served) {
 			const row = rows[index];
@@ -71,6 +73,15 @@ export class SnapshotStore {
 		return entry;
 	}
 
+	/**
+	 * Anchors for this content, keeping a previous generation's tag only where it
+	 * still names the same line. Build once and hand the rows to `put`: building
+	 * a whole file's anchors twice for one read is work nobody asked for.
+	 */
+	rowsFor(abs: string, lines: Line[]): AnchorRow[] {
+		return buildAnchorRows(lines, this.files.get(abs)?.rows);
+	}
+
 	delete(abs: string): void {
 		this.files.delete(abs);
 	}
@@ -79,11 +90,14 @@ export class SnapshotStore {
 	 * Rebuild a file's snapshot from what is on disk now, authorizing the given
 	 * rows. Used when a refusal prints rows: the anchors it shows must be usable,
 	 * or the model has to re-read to fix an error the error itself caused.
+	 *
+	 * Returns the rows, because the caller is about to print them: building the
+	 * same file's anchors twice to say one sentence is not worth the milliseconds.
 	 */
-	adopt(abs: string, lines: Line[], indexes: readonly number[]): void {
+	adopt(abs: string, lines: Line[], indexes: readonly number[]): AnchorRow[] {
+		const rows = this.rowsFor(abs, lines);
 		const entry = this.files.get(abs);
-		if (!entry) return;
-		const rows = buildAnchorRows(lines);
+		if (!entry) return rows;
 		const tags = new Map<string, AnchorRow>(entry.tags);
 		for (const index of indexes) {
 			const row = rows[index];
@@ -96,6 +110,7 @@ export class SnapshotStore {
 			tags,
 			at: ++this.tick,
 		});
+		return rows;
 	}
 
 	/** Total rows remembered, for the cap. */
