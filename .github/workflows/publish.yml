@@ -38,4 +38,15 @@ jobs:
       # Node 22 ships npm 10, which cannot do the OIDC exchange.
       - run: npm install -g npm@latest
       - run: npm ci
-      - run: npm publish --provenance --access public
+      # Re-tagging a commit is how a release gets notes fixed or a workflow
+      # re-run; that must not turn into "cannot publish over the existing
+      # version" and a red X. Already-published is a successful no-op.
+      - name: publish if new
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if npm view "pi-tiny-better-edit@${version}" version >/dev/null 2>&1; then
+            echo "pi-tiny-better-edit@${version} is already on npm; nothing to publish."
+            exit 0
+          fi
+          npm publish --provenance --access public

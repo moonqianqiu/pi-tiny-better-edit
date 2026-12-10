@@ -1,0 +1,41 @@
+name: release
+
+# Notes for a version tag, using the token GitHub already gives every run.
+# No checkout: this repository stores objects as SHA-256, and `gh` only needs
+# the tag name plus a repo slug, so nothing here touches git.
+#
+# `workflow_dispatch` exists to backfill tags published before this workflow
+# did: Actions -> release -> Run workflow -> tag name.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to write notes for, e.g. v0.2.1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: create release if missing
+        shell: bash
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "a release for $TAG already exists; leaving it alone."
+            exit 0
+          fi
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" \
+            --verify-tag \
+            --generate-notes
