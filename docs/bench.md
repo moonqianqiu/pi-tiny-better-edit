@@ -91,8 +91,10 @@ That is the honest framing of this tool: **it is roughly the built-in at the sam
 ```sh
 npm run audit                 # table 1, needs no network
 npm run ab --runs 5           # table 2, spends real tokens
-npm run ab --task stale --mode ours --runs 3   # narrow to one cell
+npm run ab --task stale --mode plugin --runs 3   # narrow to one cell
 AB_DEBUG=outliers npm run ab  # keep the transcript of failures and >2-call runs
 ```
 
-`npm run ab` reads `.testkey` (gitignored) for `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`. `scripts/stale.ts` is the A/B-only extension that injects the concurrent edit; it is not part of the published package.
+`npm run ab` reads `.testkey` (gitignored) for `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`. It runs the `pi` already installed as a dev dependency; set `PI_BIN` to point it elsewhere. `scripts/stale.ts` is the A/B-only extension that injects the concurrent edit; it is not part of the published package.
+
+Round totals move by a token or two between runs: the temp directory's name is part of every path in the transcript, and it is random. Treat single-digit differences as noise, which is why the comparison above is stated per cell rather than as one total.

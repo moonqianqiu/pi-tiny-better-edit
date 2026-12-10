@@ -107,7 +107,7 @@ npm view @criogaid/pi-hashline-edit @pi-kaush/pi-better-read-edit version
 | 结构化错误 + 下一步提示 | `@criogaid/pi-hashline-edit` | ✅ | 恢复成本前移 |
 | 发布三态 | `@criogaid/pi-hashline-edit` | ✅ | 防盲目重试导致重复写 |
 | 重复行各自可寻址 | `pi-hashline-edit-pro`（分配式） | ✅ | 用 `k` 实现，无需持久分配表 |
-| 输出预算随上下文缩放 | `@criogaid/pi-hashline-edit` | ✅ | 一个函数 |
+| 输出预算随上下文缩放 | `@criogaid/pi-hashline-edit` | ❌ | 我们的文本上限是常量（2000 行 / 50KB / diff 200 行）；只有图片按 `model.inputLimits` 缩放。要做就得先有一个"这个模型能吞多少"的判据，现在没有 |
 | 去除行号 | `pi-hashline-edit` 保留 1-indexed 行号，我们去掉了 | ✅ | 收益是消除"插入一行、后面全错位"这类失败，不是省 token（内置 `read` 也没有行号） |
 | 无规则描述、按需 help | 自有 lean 系列 | ✅ | 渐进披露 |
 | MVCC / 本地状态库 / 多会话授权 | `pi-better-edit` | ❌ | 复杂度换不到 token 与正确性 |

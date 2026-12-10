@@ -18,6 +18,7 @@
 | [bench.md](./bench.md) | token 数字与 A/B 结果（数字的唯一出处） | 每次改提示词或锚点格式 |
 | [audit-pi-1.8.0.md](./audit-pi-1.8.0.md) | 与 pi 内置 `read` / `edit` 的逐条行为对齐表 | pi 升级后必须重跑 |
 | [development.md](./development.md) | 脚本、发版、CI、仓库注意事项 | 流程变了才改 |
+| [audit-2026-12-10.md](./audit-2026-12-10.md) | 2026-12-10 的全仓库自审计：8 个已复现的 bug、10 处文档漂移 | 已全部处理，不再更新，留作记录 |
 
 一条规矩：**数字只在 bench.md 写一次**，判断留在本文，结论留在 decisions.md，赌注留在 risks.md。同一件事写成两处，两处就会开始互相矛盾。
 
@@ -81,9 +82,9 @@
 
 ```
 src/cart.ts · 42 lines
-a1b2│function total(items) {
-k9bf│  let sum = 0;
-d2xx│}
+a1b│function total(items) {
+k9b│  let sum = 0;
+d2x│}
 ```
 
 - **首行 header**：`<path> · <n> lines`；分页时 `· lines A-B of N`。无锚点，不参与编辑。
@@ -122,7 +123,7 @@ base62 均值 **2.21 tok**，base32 小写均值 **1.15 tok** 且多数情况合
 
 ```json
 { "path": "src/cart.ts", "edits": [
-  { "from": "kQ9m", "to": "kQ9m", "text": "  let sum = items.reduce((a,b)=>a+b.price,0);" }
+  { "from": "k9b", "to": "k9b", "text": "  let sum = items.reduce((a,b)=>a+b.price,0);" }
 ]}
 ```
 
@@ -130,13 +131,13 @@ base62 均值 **2.21 tok**，base32 小写均值 **1.15 tok** 且多数情况合
 |---|---|
 | `from` / `to` | 闭区间边界锚点。`from === to` 表示单行 |
 | `text` | 替换内容，`\n` 连接多行；`""` 表示删除整段 |
-| `edits` | 可选，缺省表示用 `text` 在 `path` 末尾追加（需 `to` 指向末行，见 §4.6） |
+| `edits` | 必填，至少一条；空数组报 `E_BAD_SHAPE` |
 
 语义要点（必须写进提示词，因为二义性最高）：
 
 - `from` 与 `to` 相同 = 单行
-- `text` 为空 = 删除
-- 一次调用多段编辑，全部对**读时的快照**校验，任一不合法则一条都不写
+- `text` 为空 = 删除（省略 `text` 也是删除，见 §4.7）
+- 一次调用多段编辑，全部对**读时的快照**校验，任一不合法则一条都不写；应用顺序按坐标自底向上，与提交顺序无关（§4.3）
 
 **参数宽容（必须实现，来自内置工具的实战教训）**：内置 `edit` 的源码里明确写着"有些模型（Opus 4.6、GLM-5.1）会把 `edits` 发成 JSON 字符串，另有模型直接发单个对象"。我们用 `prepareArguments` 做同样的兜底：
 
@@ -148,10 +149,10 @@ base62 均值 **2.21 tok**，base32 小写均值 **1.15 tok** 且多数情况合
 ### 3.4 成功返回
 
 ```
-edited src/cart.ts
-- kQ9m│  let sum = 0;
-+ w4kQ│  let sum = items.reduce((a,b)=>a+b.price,0);
-  d2xX│}
+edited src/cart.ts (-1 +1)
+- k9b│  let sum = 0;
++ w4k│  let sum = items.reduce((a,b)=>a+b.price,0);
+  d2x│}
 ```
 
 - 只显示变更窗口（默认上下各 1 行），`+` 与上下文行携带**新锚点**，可直接用于下一次 `edit`
@@ -205,11 +206,10 @@ edited src/cart.ts
 ### 4.4 写路径
 
 1. `withFileMutationQueue(absPath)` 排队（与 pi 内置 `edit`/`write` 共用队列，防相互覆盖）
-2. 写前 `access(R_OK | W_OK)` 预检，失败给出可读错误
-3. 重新读取整个文件：写入基底是这次重读的字节，不是快照，所以 §4.2 的逐行校验即可覆盖"读后被改"
-4. **先算 diff 再写**（内置工具的做法）：diff 计算失败不能发生在写成功之后
-5. 写临时文件 → `fsync` → `rename` 覆盖；保留权限位；解析符号链接只写目标实体
-6. 发布结果三态（吸收 criogaid）：
+2. 重新读取整个文件：写入基底是这次重读的字节，不是快照，所以 §4.2 的逐行校验即可覆盖"读后被改"。不做 `access()` 预检——写失败本身会报出来，而权限位在预检与写入之间还有窗口，预检给出的只是"刚才能写"
+3. **先算 diff 再写**（内置工具的做法）：diff 计算失败不能发生在写成功之后
+4. `realpath` 解析符号链接，写临时文件 → `fsync` → `rename` 覆盖目标实体，保留权限位。不解析就会 rename 掉链接本身：目标文件一个字节没变，链接却没了
+5. 发布结果三态（吸收 criogaid）：
 
 | 状态 | 含义 | 模型应做 |
 |---|---|---|
@@ -217,7 +217,7 @@ edited src/cart.ts
 | `PUBLISHED` | 确定已写 | 不要重试 |
 | `UNKNOWN` | 写过程中异常，无法确认 | **先 read 再看**，禁止直接重试 |
 
-7. **abort 语义（照抄内置的原因）**：不在 abort 监听器里 reject，而是在每个 `await` 之后检查 `signal.aborted`。在监听器里 reject 会让 `withFileMutationQueue` 在文件操作仍在飞行时释放队列，另一个工具随即进来改同一个文件。
+6. **abort 语义（照抄内置的原因）**：不在 abort 监听器里 reject，而是在每个 `await` 之后检查 `signal.aborted`。在监听器里 reject 会让 `withFileMutationQueue` 在文件操作仍在飞行时释放队列，另一个工具随即进来改同一个文件。
 
 ### 4.5 行尾（EOL）与 BOM
 
@@ -237,7 +237,7 @@ edited src/cart.ts
 
 ### 4.6 追加与 EOF
 
-`to` 指向末行、`text` 非空时等价于在末行之后插入。
+在末行之后插入只有一个入口：`to` 指向末行 + `at: "after"`。替换末行就是替换末行——`from`/`to` 都指末行、`text` 非空，结果是把末行换掉，不是追加。没有"省略 `edits` 就追加"的快捷方式：缺 `edits` 直接报 `E_BAD_SHAPE`，因为"我以为它会追加"和"我以为它会报错"之间的差额是一次静默的整文件覆盖。
 
 - 文件末尾是否以换行结尾是**独立属性**，编辑不得改变它：原本有结尾换行的，插入后仍有；原本没有的，插入后仍没有。
 - 因此新增的中间行都带终止符，只有"成为新末行"的那一行按原文件的末尾状态决定。
@@ -248,14 +248,15 @@ edited src/cart.ts
 ### 4.7 防呆
 
 - **补丁污染**：`text` 中任一行以 `^{3}字符}│` 开头 → `E_BAD_SHAPE`，提示"去掉 `xxxx│` 前缀"
-- **no-op 循环**：同一文件连续 3 次 no-op → `E_LOOP`，禁止继续同调用
+- **NUL 字节**：`text` 含 `\u0000` → `E_BAD_SHAPE`。`read` 拒绝二进制文件，写进一个 NUL 就等于把文件变成自己读不了的东西
+- **no-op 循环**：同一文件连续 3 次 no-op → `E_LOOP`，禁止继续同调用。计数按"同一条编辑"计，换一条 no-op 重新从 1 开始
 - **超长行**：单行 > 50KB → 该行显示为占位符但**保留锚点**，仍可整行替换
 
 ---
 
 ## 5. 错误码与文案
 
-每个错误 ≤ 2 行，第一行是原因，第二行是下一步。唯一例外是三态发布（3 行）。
+第一行是原因，第二行是下一步；`E_STALE` / `E_AMBIG` 额外带最多 5 行 detail（当前行或候选行，带新锚），超出写一句 `… N more`。detail 里的长行同样走占位符（§4.7），否则一次拒绝就能把上下文灌满——那正好是"一轮恢复"要省下的东西。
 
 | 码 | 触发 | 文案模板 |
 |---|---|---|
@@ -268,6 +269,8 @@ edited src/cart.ts
 | `E_ENCODING` | 非 UTF-8 / UTF-16/32 | `E_ENCODING: not UTF-8. Edit rejected; bytes untouched.` |
 | `E_LOOP` | 连续 no-op | `E_LOOP: same edit 3 times. Read the file before retrying.` |
 | `E_NOT_FOUND` | 路径不存在（read 侧） | 路径 + 是否可创建 |
+| `E_TOO_LARGE` | 文件超过 100MB，或行数超过 32,768 | 说明是行数还是字节 |
+| `E_IO` | 写失败，或锁在 3 秒内抢不到 | `publication: UNKNOWN` / `lock: TIMEOUT` |
 
 ---
 
@@ -349,8 +352,9 @@ chars/4 系统性低估了它。教训写在这里：预算只认真分词器。
 
 ```
 index.ts       注册 read / edit，替换内置同名工具；版本与能力声明
-protocol.ts    锚点生成、解析、碰撞探测、重复行序号
+protocol.ts    锚点生成、解析、碰撞探测、重复行序号、长行占位
 snapshot.ts    会话快照 + 锚点池（LRU 回收）
+paths.ts       路径规范化、符号链接解析
 read.ts        分页、长行保护、空文件、编码与 BOM
 edit.ts        参数规范化、预检编排、发布、undo
 resolve.ts     就地校验 / 重定位 / 歧义判定
@@ -358,17 +362,19 @@ diff.ts        紧凑 diff 与新锚分配
 apply.ts       自底向上区间应用（纯函数，可单测）
 errors.ts      错误码 → 两行文案
 bytes.ts       EOL 检测、UTF-8 校验、BOM、原子写
-queue.ts       withFileMutationQueue 包装与重试
 lock.ts        跨进程文件锁（O_EXCL，覆盖读→写整段）
 indent.ts      缩进漂移检测（只报告，不改字节）
+prompt.ts      两套 description / snippet / guidelines / schema（常驻成本都在这）
 help.ts        完整手册（仅 help 调用时返回）
 ```
+
+`withFileMutationQueue` 不在这里自造：它是 pi 包根的公开导出，直接调用。
 
 约定：
 
 - `apply.ts`、`protocol.ts`、`diff.ts` 为纯函数，无 IO，便于穷举测试
-- 所有 IO 集中 `read.ts` / `bytes.ts`，便于注入故障（模拟写失败以验证三态）
-- 任何面向模型的字符串都从 `errors.ts` / `help.ts` 出，禁止散落在业务代码里（保证台账可审计）
+- 所有 IO 集中 `read.ts` / `edit.ts` / `bytes.ts` / `paths.ts`，便于注入故障（模拟写失败以验证三态）
+- 任何面向模型的字符串都从 `prompt.ts` / `errors.ts` / `help.ts` 出，禁止散落在业务代码里（保证台账可审计）
 
 ---
 
@@ -444,6 +450,8 @@ help.ts        完整手册（仅 help 调用时返回）
 | 不认顶层 `oldText` / `newText` | 那是内置工具的旧形态，与本协议无关 | 加一层兼容，多一份永不消失的分支 |
 | `read` 单文件上限 100MB | 超过它，锚点构建与内存都不划算 | 流式 + 窗口锚点，等于换一套协议 |
 | 图片压不进限制就不展示 | 原图必然超过刚失败的那个上限，塞进上下文只会换来整轮失败 | 纯文本降级已经写了原因；再往下就是“假装模型能看见” |
+| diff 最多 200 行（删、增、尾部上下文共用配额） | 回执不该比一次读取还长；截断处写明 `… diff truncated`，计数描述的是整个变更 | 按变更规模分级配额，或让模型传一个 `context` 参数——两者都要先有"这个模型能吞多少"的判据 |
+| 单行超过 50KB 只显示占位符 | 一行 60KB 的 JS 在本插件里没有可读性可言；保留锚点，仍可整行替换 | 按前 N 字符截断并保留锚点——那会让"抄回整行"变得危险，正是 `E_BAD_SHAPE` 要挡的 |
 
 ---
 
