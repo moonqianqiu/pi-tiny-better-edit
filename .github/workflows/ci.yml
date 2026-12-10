@@ -52,15 +52,15 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      # The version in the lockfile: reproducible, and the one the last release
-      # was actually built against.
-      - name: e2e against the locked pi
-        run: |
-          ./node_modules/.bin/pi --version
-          npm run e2e
-      # And the newest pi, which is what users run: people update pi quickly,
-      # so a break should surface here rather than in someone's session. A
-      # failure in this step means "the plugin needs a change", not "CI is flaky".
+      # The latest pi, and only the latest. This plugin does not carry shims for
+      # older pi, so the version users actually run is the only one worth
+      # testing: a second run against the lockfile would be the same code twice
+      # whenever the lock is current, and would only ever prove that an older
+      # pi still works — which is a promise this repo does not make.
+      #
+      # The version is printed before the run because when this step goes red,
+      # that line is the first thing to read: a new pi is the likelier cause
+      # than the commit that happened to be on top when it broke.
       - name: e2e against the latest pi
         run: |
           npm install --no-save @earendil-works/pi-coding-agent@latest

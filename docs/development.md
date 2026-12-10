@@ -62,7 +62,9 @@ Until that entry exists, npm refuses the exchange with a 404/401 and the run goe
 
 ## CI
 
-`ci.yml` runs `npm run check` on Ubuntu and Windows, then `npm run e2e` on Ubuntu only — twice: once against the pi version in the lockfile (what the last release was built against) and once against `@latest` (what users are running, since pi updates land quickly and a break here is a real bug, not a flaky test).
+`ci.yml` runs `npm run check` on Ubuntu and Windows, then `npm run e2e` on Ubuntu only — once, against `@latest`. Only the latest: pi updates land quickly, users are on it, and this repo carries no shims for older pi, so a second run against the lockfile would repeat the same code whenever the lock is current, and at best prove a promise that is not being made.
+
+One consequence is worth knowing before chasing a red run: locally, `npm ci` installs pi from the lockfile, so green here and red there means the difference is pi. The step prints `pi --version` first for exactly that reason, and `npm i -D @earendil-works/pi-coding-agent@latest` is how you reproduce the failure on your own machine.
 
 It cannot use `actions/checkout`. This repository stores objects as SHA-256, so a commit id is 64 hex characters, and the runner asks the server for a shallow fetch of that id — which the server will not serve (`fatal: couldn't find remote ref <64-char id>`). The workflow therefore builds the workspace by hand:
 
