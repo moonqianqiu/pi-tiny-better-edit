@@ -187,13 +187,18 @@ test("text with a NUL byte is refused, so the file cannot become binary", async 
 	}
 });
 
-test("limit follows slice semantics, and zero is refused", async () => {
+test("limit follows slice semantics, and an empty page is refused", async () => {
 	const ws = await workspace("a\nb\nc\n");
 	try {
-		const asked = (limit) => ws.read({ path: "a.ts", limit });
-		assert.match(plain(await asked(-1)), /a\.ts · lines 1-2 of 3/);
-		assert.match(plain(await asked(2)), /a\.ts · lines 1-2 of 3/);
-		await assert.rejects(() => asked(0), /E_BAD_SHAPE/);
+		const asked = (params) => ws.read({ path: "a.ts", ...params });
+		assert.match(plain(await asked({ limit: -1 })), /a\.ts · lines 1-2 of 3/);
+		assert.match(plain(await asked({ limit: 2 })), /a\.ts · lines 1-2 of 3/);
+		await assert.rejects(() => asked({ limit: 0 }), /E_BAD_SHAPE/);
+		// A negative limit longer than what is left behind the offset: legal
+		// arithmetic, but the page would read "lines 3-2 of 3".
+		await assert.rejects(() => asked({ limit: -5 }), /E_BAD_SHAPE/);
+		await assert.rejects(() => asked({ offset: 3, limit: -1 }), /E_BAD_SHAPE/);
+		await assert.rejects(() => asked({ offset: 4 }), /E_BAD_SHAPE/);
 	} finally {
 		await ws.cleanup();
 	}

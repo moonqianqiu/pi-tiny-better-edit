@@ -13,7 +13,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ToolError } from "./errors.ts";
@@ -77,9 +77,17 @@ export async function acquireFileLock(abs: string, options: LockOptions = {}): P
 			}
 			const info = await stat(path).catch(() => undefined);
 			if (info && Date.now() - info.mtimeMs > staleMs) {
-				// The holder died. Stealing is the only way forward; if two processes
-				// race here, one still loses the O_EXCL create and loops.
-				await unlink(path).catch(() => {});
+				// The holder died. Steal by renaming the lock we just looked at to a
+				// name only we can produce: rename is atomic and succeeds for exactly
+				// one of two processes that both decided the lock was stale, so there
+				// is no window in which both of them think they own it.
+				const buried = `${path}.${randomBytes(6).toString("hex")}.stale`;
+				try {
+					await rename(path, buried);
+				} catch {
+					continue; // someone else got there first; go round and try to create
+				}
+				await unlink(buried).catch(() => {});
 				continue;
 			}
 			if (Date.now() >= deadline) {

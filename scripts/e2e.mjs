@@ -12,33 +12,9 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-
-/**
- * A path to something to spawn, not necessarily a program: the npm package
- * ships a CLI with a shebang, which Windows cannot execute on its own. Running
- * it through the current node sidesteps that, and means e2e no longer needs the
- * 130 MB local pi checkout — the dev dependency is the same pi.
- */
-function piCommand() {
-	if (process.env.PI_BIN) return { command: process.env.PI_BIN, prefix: [] };
-	// `import` resolution: the export map has no `require` condition, so a
-	// createRequire-based resolve is refused with ERR_PACKAGE_PATH_NOT_EXPORTED.
-	const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
-	let dir = dirname(entry);
-	while (!existsSync(join(dir, "package.json"))) {
-		const parent = dirname(dir);
-		if (parent === dir) throw new Error("pi-coding-agent: no package.json found");
-		dir = parent;
-	}
-	const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf-8"));
-	const bin = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.pi;
-	if (!bin) throw new Error("pi-coding-agent: no `pi` bin in its manifest");
-	return { command: process.execPath, prefix: [join(dir, bin)] };
-}
+import { join, resolve } from "node:path";
+import { piCommand } from "./pi-command.mjs";
 
 const PI = piCommand();
 const EXT = resolve(import.meta.dirname, "..", "index.ts");

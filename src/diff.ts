@@ -42,34 +42,45 @@ export function renderDiff(before: Line[], after: Line[], afterRows: AnchorRow[]
 	const lines: string[] = [];
 	const visible: number[] = [];
 
-	// The cap counts removed and added rows together, and it is a hard 200: the
-	// leading context (at most `context` rows) is exempt because it is what tells
-	// the model where the change sits, everything else shares what is left.
-	const leading = prefix - afterStart;
-	const removed = Math.max(0, before.length - suffix - prefix);
-	const added = Math.max(0, after.length - suffix - prefix);
-	const trailing = Math.max(0, afterEnd - (after.length - suffix));
-	let room = Math.max(0, MAX_ROWS - leading);
-	let printed = 0;
+	// The cap counts removed and added rows together and is a hard 200. The
+	// leading context (at most `context` rows) is exempt: it is what tells the
+	// model where the change sits.
+	let budget = Math.max(0, MAX_ROWS - (prefix - afterStart));
+	let exhausted = false;
 
-	const emit = (mark: " " | "-" | "+", index: number, row: AnchorRow, text: string, anchorable: boolean, counts: boolean) => {
-		if (counts) {
-			if (room <= 0) return false;
-			room--;
-			printed++;
-		}
+	const print = (mark: " " | "-" | "+", index: number, row: AnchorRow, text: string, anchorable: boolean) => {
 		lines.push(`${mark} ${renderRow(row, clipLine(text))}`);
 		if (anchorable) visible.push(index);
-		return true;
+	};
+	// Three row printers, one per segment, so a call site never has to pass
+	// "which index into which array" alongside two positional booleans.
+	const lead = (i: number) => print(" ", i, afterRows[i], after[i].text, true);
+	const dead = (i: number) => print("-", i, beforeRows[i], before[i].text, false);
+	const live = (i: number) => print("+", i, afterRows[i], after[i].text, true);
+	const room = () => {
+		if (budget > 0) {
+			budget--;
+			return true;
+		}
+		exhausted = true;
+		return false;
 	};
 
-	for (let i = afterStart; i < prefix; i++) emit(" ", i, afterRows[i], after[i].text, true, false);
-	for (let i = prefix; i < before.length - suffix; i++) if (!emit("-", i, beforeRows[i], before[i].text, false, true)) break;
-	for (let i = prefix; i < after.length - suffix; i++) if (!emit("+", i, afterRows[i], after[i].text, true, true)) break;
-	for (let i = after.length - suffix; i < afterEnd; i++) if (!emit(" ", i, afterRows[i], after[i].text, true, true)) break;
+	for (let i = afterStart; i < prefix; i++) lead(i);
+	for (let i = prefix; i < before.length - suffix; i++) {
+		if (!room()) break;
+		dead(i);
+	}
+	for (let i = prefix; i < after.length - suffix; i++) {
+		if (!room()) break;
+		live(i);
+	}
+	for (let i = after.length - suffix; i < afterEnd; i++) {
+		if (!room()) break;
+		lead(i);
+	}
 
-	const truncated = printed < removed + added + trailing;
-	if (truncated) lines.push(`… diff truncated`);
+	if (exhausted) lines.push(`… diff truncated`);
 
 	return {
 		text: lines.join("\n"),
@@ -77,6 +88,6 @@ export function renderDiff(before: Line[], after: Line[], afterRows: AnchorRow[]
 		added: after.length - prefix - suffix,
 		removed: before.length - prefix - suffix,
 		visible,
-		truncated,
+		truncated: exhausted,
 	};
 }

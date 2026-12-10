@@ -47,7 +47,8 @@ test("a rejection never hands back a line too long to show", () => {
 	);
 });
 
-test("a changed line fails closed with the current rows", () => {	const { store, snapshot } = snapshotOf([line("a"), line("b"), line("c")]);
+test("a changed line fails closed with the current rows", () => {
+	const { store, snapshot } = snapshotOf([line("a"), line("b"), line("c")]);
 	const tag = snapshot.rows[1].tag;
 	const current = [line("a"), line("B!"), line("c")];
 	assert.throws(

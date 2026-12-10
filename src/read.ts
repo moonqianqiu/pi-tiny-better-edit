@@ -23,7 +23,7 @@ import { SEP, buildAnchorRows, clipLine, normalizeAnchor, renderRow } from "./pr
 import type { SnapshotStore } from "./snapshot.ts";
 
 const MAX_LINES = 2000;
-const MAX_BYTES = 50 * 1024;
+const MAX_PAGE_BYTES = 50 * 1024;
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
 export type ReadBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -138,9 +138,10 @@ async function readFileAsRows(
 	}
 
 	// `limit` follows Array.prototype.slice, like the built-in tool: a negative
-	// number leaves that many lines off the end. Zero is refused rather than
-	// served as an empty page — `lines 1-0 of 3` plus a hint to continue at the
-	// line you asked for is a round trip that teaches nothing.
+	// number leaves that many lines off the end. Any result of zero rows is
+	// refused rather than served as an empty page — `lines 1-0 of 3`, or
+	// `lines 5-4 of 5` with a hint to continue at the line you just asked for,
+	// is a round trip that teaches nothing.
 	let requested: number;
 	if (limit === undefined) {
 		requested = lines.length - start;
@@ -150,7 +151,16 @@ async function readFileAsRows(
 		});
 	} else {
 		const remaining = lines.length - start;
-		requested = limit < 0 ? Math.max(0, remaining + Math.floor(limit)) : Math.floor(limit);
+		requested = limit < 0 ? remaining + Math.floor(limit) : Math.floor(limit);
+	}
+	if (requested <= 0) {
+		// A negative limit that overshoots the remaining lines lands here: the
+		// arithmetic is legal, the page would not be.
+		throw new ToolError(
+			"E_BAD_SHAPE",
+			`limit ${limit} from offset ${offset ?? 1} would serve no lines (${lines.length} lines total).`,
+			{ next: "Pass a limit that leaves at least one line, or read without a limit." },
+		);
 	}
 	const end = Math.min(lines.length, start + requested);
 
@@ -167,7 +177,7 @@ async function readFileAsRows(
 			break;
 		}
 		// The first row is always shown, even if it alone is bigger than the window.
-		if (shown > 0 && bytes + cost > MAX_BYTES) {
+		if (shown > 0 && bytes + cost > MAX_PAGE_BYTES) {
 			cutBy = "bytes";
 			break;
 		}
@@ -189,7 +199,7 @@ async function readFileAsRows(
 
 	const chunks: string[] = [header, ...served];
 	if (start + shown < total) {
-		const reason = cutBy === "bytes" ? ` (${Math.round(MAX_BYTES / 1024)}KB limit)` : "";
+		const reason = cutBy === "bytes" ? ` (${Math.round(MAX_PAGE_BYTES / 1024)}KB limit)` : "";
 		chunks.push(
 			"",
 			`[Showing lines ${start + 1}-${start + shown} of ${total}${reason}. Use offset=${start + shown + 1} to continue.]`,

@@ -163,7 +163,7 @@ export function renderRow(row: AnchorRow, text: string): string {
 }
 
 /** The longest line worth printing. Beyond this the line is replaced, not clipped. */
-export const MAX_LINE_BYTES = 50 * 1024;
+const MAX_LINE_BYTES = 50 * 1024;
 
 /**
  * The one placeholder for a line too long to show. `read`, the diff and a
