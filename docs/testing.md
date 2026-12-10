@@ -1,0 +1,57 @@
+# 验证计划
+
+`npm run check` 是唯一入口（`tsc` + 全部单元测试）。这里记的是**每一层验证什么、为什么这样分层、以及验证真的抓到过什么**。
+
+数字不在这里：[bench.md](./bench.md) 是 token 与 A/B 结果的唯一出处，本文件不复述它的表。
+
+## 1. 单元测试
+
+- 锚点：唯一性、重复行、碰撞探测、加盐确定性、跨代重建不换含义
+- 应用：单行/区间/删除/追加、自底向上、重叠拒绝
+- 字节：CRLF/LF/CR、BOM、末尾换行、空文件、非法 UTF-8
+- 重定位：行移动、行内容变更、多行歧义、`k` 序号失效
+- 渲染：diff 的四段标记、哪些行带锚、200 行截断边界、计数描述整体变更
+- 图片：小图直传、超限缩放并给尺寸说明、BMP 转码、纯文本模型标记
+
+## 2. 端到端场景（真机 pi）
+
+脚本化模型按工具的**真实返回**决定下一步，所以它测的是"模型能不能用"，不是"函数能不能跑"。
+
+1. 读 → 改 → 结果带新锚 → 用新锚再改（不 re-read）
+2. 读 → 外部插入 3 行 → 改（静默重定位成功）
+3. 读 → 外部改目标行 → 改（`E_STALE` + 回吐 → 一次重试成功）
+4. 跨文件串用锚点（`E_FOREIGN`）
+5. 批量中一条区间重叠（`E_OVERLAP`，文件字节不变）
+6. 把 `x9k2│` 前缀抄进 `text`（`E_BAD_SHAPE`）
+7. 同一 no-op 连打 3 次（`E_LOOP`）
+8. 模拟 rename 失败（三态 `UNKNOWN` → 模型改 read）
+
+**已验证（`npm run e2e`，真机 pi（当前 devDep 1.9.0）+ 本地 OpenAI 兼容 mock 端点）**：
+
+| 场景 | 结果 |
+|---|---|
+| 读 → 用输出的锚改一行 | ✅ 文件按预期重写 |
+| 读 → 外部改目标行 → 用 `E_STALE` 回吐的锚直接重试 | ✅ 一次成功，无 re-read |
+| 读 → 改 → 用 diff 里的新锚再改 | ✅ 一次成功，无 re-read |
+
+第 2 条第一次跑就抓到一个真 bug：`E_STALE` 回吐里的"新锚"是 `windowRows` 临时重建的，从未进过快照，模型照着它重试只会拿到 `E_UNKNOWN`——**声称的零成本恢复其实是假的**。修法是拒绝路径上把回吐的窗口行 `adopt` 进快照（`SnapshotStore.adopt`），并发抖的 `next` 文案由"Read the file again"改成"Retry with the fresh anchor printed below"。单测（`the anchor printed in a rejection can be used immediately`）与 e2e 双重锁住。
+
+第 3 条同时验证了"diff 里的新锚可用"这条免 read 承诺；它此前失效过一次，原因是 `servedFrom/servedTo` 按范围授权，与实际印出的行并不一致。
+
+CI 把 e2e 跑两遍：锁定版本（上次发版对着的那版）与 `@latest`（用户正在跑的）。第二遍红，说明插件需要改，且应该在这里被发现，而不是在某个会话里。
+
+## 3. token 测量
+
+裁决只有 `scripts/token-audit.mjs`：`tiktoken`（o200k）真分词 + 真跑两边的工具，量常驻定义、read 输出、edit 参数、edit 回执、陈旧恢复五段。chars/4 那套折算已被它证伪（[design.md](./design.md) §6.3），旧脚本随之删除——一个必须声明"别信我"的数字工具，留着只会被谁再引用一次。
+
+基准输入是冻结的（`scripts/fixtures/bench.ts`）：一份不再随源码变动的切片。以前它直接读 `src/read.ts`，于是每次改代码，基准也跟着变，数字看起来在漂移。
+
+A/B 的边界写清楚：本脚本量的是**必然过线的字节**（工具输出 + 调用参数），不含模型散文，也不含"多久回读一次"的采样统计。后者见 §4。
+
+## 4. 真模型 A/B
+
+`scripts/ab.mjs`：凭据从 `.testkey`（已 gitignore）读取，把网关注册成临时 agent 目录里的 OpenAI 兼容 provider，每个任务在 `--tools read,edit` 限制下跑 N 次，从 `--mode json` 的 `message_end` 事件里累加 `input + cacheRead` 与 `output`，并按文件最终内容判定成功（失败时打印首处 before/after 差异，不靠猜）。结果见 [bench.md](./bench.md) §2。
+
+陈旧任务由 `scripts/stale.ts` 构造，它只在 A/B 时加载，不随插件发布：挂 `tool_call`，在第一次 `edit` 的执行前把目标行改掉——此刻模型已经读过旧文本，两种模式都拿到过期视图。选这个钩子而不是 `tool_execution_end`，因为 `tool_call` 在工具体之前且被 await，注入点确定；`ctx.cwd` 是本次运行的临时目录，各 run 互不影响。
+
+一条出题教训记在这里：A/B 的 prompt 必须点名唯一目标。最初写成 "make the clamp 200 instead of 100"，而 stage5 里有两个 `100`（`scaled > 100` 与 `return 100;`），模型改在后者也是合理解读，于是 34 次里出现 1 次"2 次调用就成功但判失败"——那是断言的问题，不是工具的问题。现在 prompt 明确点名比较式，断言同时约束 `scaled > 200` 出现 1 次、`scaled > 100` 保持 11 次、`return 100;` 保持 12 次。

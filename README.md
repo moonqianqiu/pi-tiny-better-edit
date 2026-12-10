@@ -126,9 +126,14 @@ No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`wri
 
 ## Further reading
 
+- [docs/design.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md) — the protocol, the correctness model, and why each token is in the prompt (Chinese); it opens with a map of the rest
+- [docs/decisions.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/decisions.md) — every road taken, the road not taken, and what would make us turn back
+- [docs/risks.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/risks.md) — the bets that are still unproven, and the signal that would settle each one
+- [docs/plugins.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/plugins.md) — the six comparable plugins: what we borrowed, what we refused
+- [docs/testing.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/testing.md) — what each layer of testing proves, and the real bugs it caught
 - [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md) — measurement method and every caveat
-- [CHANGELOG.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/CHANGELOG.md) — what changed, version by version
-- [docs/design.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md) — the protocol, the correctness model, and why each token is in the prompt (Chinese)
+- [docs/audit-pi-1.8.0.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-pi-1.8.0.md) — line-by-line comparison with pi's built-in `read` / `edit`
 - [docs/development.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/development.md) — scripts, CI, and publishing
+- [CHANGELOG.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/CHANGELOG.md) — what changed, version by version
 
 MIT.
