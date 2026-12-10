@@ -2,6 +2,21 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.3.5 — 2026-12-10
+
+**A batch sent bottom-up edited a line nobody named.** `applyEdits` checked overlap in coordinate order but applied in submission order, reversed — the same thing only when the model happened to submit ascending. A batch written from the bottom of the file up drifted on every earlier edit that changed the line count, and landed on a neighbour. It now applies the sorted placements. The test meant to cover this used two 1:1 replacements, so it could never fail; the new one submits bottom-up with a line-count change, and fails against the old code.
+
+- **Long lines stay hidden.** `read` replaces anything over 50KB with a placeholder, but the diff and a rejection printed them in full: editing one 60KB line produced a 61,500-character receipt. One `clipLine` now serves all three, so the recovery path cannot cost more than the read it replaces.
+- **Lock release checks the token.** The lock file carries a random token, and release only unlinks a lock it still owns; stealing a stale lock renames it first, so two processes that both judge a lock dead cannot both take it.
+- **Symlinks are followed before writing.** A rename over a link replaced the link and left the target untouched; paths are now `realpath`'d, which also gives a link and its target one lock key and one snapshot.
+- **`E_LOOP` counts one edit, not one file.** A different no-op no longer inherits the previous one's tally and reports "sent 4 times" on its second attempt.
+- **`limit` follows `slice`, and an empty page is refused.** `-1` leaves one line off the end, as the built-in does; a limit that computes to zero rows — `limit: -5` on a 3-line file, or `offset: 5` with `limit: -1` — is `E_BAD_SHAPE` instead of `lines 5-4 of 5` and a hint to continue where you already are.
+- **`text` with a NUL byte is refused.** It used to write successfully, after which `read` called the file binary and the model was locked out of what it had just edited.
+- **The diff cap is 200 rows.** It said 200 and printed 201.
+- **Undo restores bytes, not authorization.** It no longer marks every row of the file as served; anchors served before the edit stay valid, rows the model never saw do not become editable because they went through a restore.
+- **`empty or omitted text deletes`** now appears in the tool description, where the model actually reads it, not only in `help`. That is the 2-token reason the resident prompt is **489** against 454 rather than 487; README, `bench.md` and `design.md` moved with it.
+- `scripts/pi-command.mjs` holds the one copy of "find the pi CLI"; `e2e.mjs` and `ab.mjs` both had their own, and `ab.mjs`'s copy pointed at a checkout that no longer exists.
+
 ## 0.3.4 — 2026-12-10
 
 **Two ways the tool could have hurt you, both gone.** A file over 32,768 lines made `read` hang forever: anchors are 3 base32 characters, so the space is finite, and the salt search that looks for a free one had no exit — a synchronous loop, so `abort` never got a turn. It now refuses at the door with `E_TOO_LARGE`, and says the limit is about lines rather than bytes. The second was quieter: when a group of identical lines changed shape on disk, a rebuild could hand an old anchor to different content, and the edit landed on a line the model never saw. A rebuild now pins each old tag to the line it named, so a tag can only be reused for the same line; anything else salts to a fresh one.
