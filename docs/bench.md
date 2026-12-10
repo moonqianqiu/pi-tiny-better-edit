@@ -2,7 +2,7 @@
 
 Two measurements: what the tools cost in tokens (real tokenizer, real executions), and what a real model spends to finish a task (five tasks, five runs each). Both are reproducible from this repository. Everything here is a point estimate from a small sample — read the caveats before quoting a number.
 
-The headline is in the [README](../README.md): **487 resident tokens against 454**, and **−22% total** across the five-task suite. The rest of this file is how those two numbers were made.
+The headline is in the [README](../README.md): **489 resident tokens against 454**, and **−22% total** across the five-task suite. The rest of this file is how those two numbers were made.
 
 ## 1. Resident prompt and payload
 
@@ -12,7 +12,7 @@ The input is frozen: [`scripts/fixtures/bench.ts`](../scripts/fixtures/bench.ts)
 
 | | this plugin | built-in |
 |---|---:|---:|
-| resident prompt (read + edit) | **487** | 454 |
+| resident prompt (read + edit) | **489** | 454 |
 | `read`, 173-line file | 2,336 | 1,764 |
 | `edit` args, one line | 47 | 71 |
 | `edit` result | 79 (diff with new anchors) | 27 (no information) |
