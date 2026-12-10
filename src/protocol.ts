@@ -161,3 +161,16 @@ export const COPIED_ROW_PATTERN = new RegExp(`^[${ALPHABET}]{${ANCHOR_LENGTH}}\u
 export function renderRow(row: AnchorRow, text: string): string {
 	return `${row.tag}${SEP}${text}`;
 }
+
+/** The longest line worth printing. Beyond this the line is replaced, not clipped. */
+export const MAX_LINE_BYTES = 50 * 1024;
+
+/**
+ * The one placeholder for a line too long to show. `read`, the diff and a
+ * rejection all print this: a line hidden on the way in must stay hidden on the
+ * way out, or a 60KB line costs 60KB the moment an edit touches it.
+ */
+export function clipLine(text: string): string {
+	const size = Buffer.byteLength(text, "utf-8");
+	return size > MAX_LINE_BYTES ? `[line is ${Math.round(size / 1024)}KB, too long to show]` : text;
+}

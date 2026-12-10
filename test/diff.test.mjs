@@ -55,7 +55,7 @@ test("an edit larger than the cap stops at the cap and says so", () => {
 	assert.equal(diff.truncated, true);
 	// The cap counts removed and added rows together: the removed band fills it,
 	// so nothing was added and nothing is past it.
-	assert.equal(rows.length, MAX_ROWS + 2);
+	assert.equal(rows.length, MAX_ROWS + 1);
 	assert.equal(rows.at(-1), "… diff truncated");
 	assert.ok(rows.slice(0, -1).every((row) => row.startsWith("- ")));
 	assert.deepEqual(diff.visible, []);
@@ -75,7 +75,20 @@ test("a row of context survives a diff that is already over the cap", () => {
 	assert.equal(shaped(rows[0]), "  keep");
 	assert.equal(diff.visible[0], 0);
 	assert.equal(rows.at(-1), "… diff truncated");
-	assert.equal(rows.length, MAX_ROWS + 2);
+	// 200 rows of body, plus the truncation line. Not 201: the cap is the cap.
+	assert.equal(rows.length, MAX_ROWS + 1);
+});
+
+test("a line too long to show is not handed back by the diff either", () => {
+	// `read` replaces a 60KB line with a placeholder. Printing it in full here
+	// would spend more tokens on the receipt than on the whole edit.
+	const long = "x".repeat(60 * 1024);
+	const before = lines(["a", long, "c"]);
+	const after = lines(["a", "Y", "c"]);
+	const diff = renderDiff(before, after, buildAnchorRows(after));
+
+	assert.match(diff.text, /- [0-9a-z]{3}\u2502\[line is 60KB, too long to show\]/);
+	assert.ok(!diff.text.includes(long));
 });
 
 test("a file that did not change still shows the row beside the edit point", () => {

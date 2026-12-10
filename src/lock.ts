@@ -12,8 +12,8 @@
  * behind, so a lock older than `staleMs` is stolen.
  */
 
-import { createHash } from "node:crypto";
-import { mkdir, open, stat, unlink } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ToolError } from "./errors.ts";
@@ -45,8 +45,11 @@ export async function acquireFileLock(abs: string, options: LockOptions = {}): P
 	for (;;) {
 		try {
 			const handle = await open(path, "wx");
+			// The token is what makes release safe: a holder whose lock was stolen
+			// as stale must not delete the lock the new holder now owns.
+			const token = randomBytes(12).toString("hex");
 			try {
-				await handle.writeFile(JSON.stringify({ pid: process.pid, at: Date.now() }));
+				await handle.writeFile(JSON.stringify({ pid: process.pid, at: Date.now(), token }));
 			} finally {
 				await handle.close();
 			}
@@ -54,6 +57,15 @@ export async function acquireFileLock(abs: string, options: LockOptions = {}): P
 			return async () => {
 				if (released) return;
 				released = true;
+				const held = await readFile(path, "utf8").catch(() => undefined);
+				if (held === undefined) return;
+				let owner: unknown;
+				try {
+					owner = (JSON.parse(held) as { token?: unknown }).token;
+				} catch {
+					return; // not ours to interpret, and not ours to delete
+				}
+				if (owner !== token) return;
 				await unlink(path).catch(() => {});
 			};
 		} catch (error) {

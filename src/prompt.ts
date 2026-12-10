@@ -30,7 +30,7 @@ export const EDIT_DESCRIPTION = [
 	"The reply is a diff whose rows carry fresh anchors, so no re-read is needed.",
 ].join(" ");
 
-export const EDIT_EXAMPLE = '{"path":"a.ts","edits":[{"from":"k9bf","text":"  return 1;"}]}';
+export const EDIT_EXAMPLE = '{"path":"a.ts","edits":[{"from":"k9b","text":"  return 1;"}]}';
 
 export const EDIT_SNIPPET = "Edit a file by anchor, without reproducing the old text";
 

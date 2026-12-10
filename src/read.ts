@@ -17,15 +17,14 @@ import { readFile } from "node:fs/promises";
 import { assertEditableEncoding, decodeBytes, statFile, withVirtualEmptyLine } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
 import { renderHelp } from "./help.ts";
-import { displayPath, resolvePath } from "./paths.ts";
+import { displayPath, realPath, resolvePath } from "./paths.ts";
 import { READ_DESCRIPTION, READ_GUIDELINES, READ_SNIPPET, readSchema } from "./prompt.ts";
-import { SEP, buildAnchorRows, normalizeAnchor, renderRow } from "./protocol.ts";
+import { SEP, buildAnchorRows, clipLine, normalizeAnchor, renderRow } from "./protocol.ts";
 import type { SnapshotStore } from "./snapshot.ts";
 
-export const MAX_LINES = 2000;
-export const MAX_BYTES = 50 * 1024;
+const MAX_LINES = 2000;
+const MAX_BYTES = 50 * 1024;
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
-const MAX_LINE_BYTES = 50 * 1024;
 
 export type ReadBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
@@ -82,7 +81,7 @@ async function imageBlocks(buffer: Buffer, mimeType: string, display: string, mo
 	];
 }
 
-export async function readFileAsRows(
+async function readFileAsRows(
 	rawPath: string,
 	offset: number | string | undefined,
 	limit: number | undefined,
@@ -90,8 +89,9 @@ export async function readFileAsRows(
 	snapshots: SnapshotStore,
 ): Promise<ReadOutcome> {
 	const cwd = ctx.cwd;
-	const abs = resolvePath(rawPath, cwd);
-	const display = displayPath(abs, cwd);
+	const given = resolvePath(rawPath, cwd);
+	const display = displayPath(given, cwd);
+	const abs = await realPath(given);
 
 	const info = await statFile(abs).catch((error: NodeJS.ErrnoException) => {
 		if (error.code === "ENOENT") throw new ToolError("E_NOT_FOUND", `${display} does not exist.`);
@@ -137,7 +137,21 @@ export async function readFileAsRows(
 		});
 	}
 
-	const requested = limit === undefined ? lines.length - start : Math.max(0, Math.floor(limit));
+	// `limit` follows Array.prototype.slice, like the built-in tool: a negative
+	// number leaves that many lines off the end. Zero is refused rather than
+	// served as an empty page — `lines 1-0 of 3` plus a hint to continue at the
+	// line you asked for is a round trip that teaches nothing.
+	let requested: number;
+	if (limit === undefined) {
+		requested = lines.length - start;
+	} else if (!Number.isFinite(limit) || Math.floor(limit) === 0) {
+		throw new ToolError("E_BAD_SHAPE", `limit ${limit} would serve no lines.`, {
+			next: "Pass a positive number of lines, or a negative one to leave that many off the end.",
+		});
+	} else {
+		const remaining = lines.length - start;
+		requested = limit < 0 ? Math.max(0, remaining + Math.floor(limit)) : Math.floor(limit);
+	}
 	const end = Math.min(lines.length, start + requested);
 
 	const served: string[] = [];
@@ -146,9 +160,7 @@ export async function readFileAsRows(
 	let cutBy: "lines" | "bytes" | undefined;
 	for (let i = start; i < end; i++) {
 		const line = lines[i];
-		const size = Buffer.byteLength(line.text, "utf-8");
-		const body = size > MAX_LINE_BYTES ? `[line is ${Math.round(size / 1024)}KB, too long to show]` : line.text;
-		const rendered = renderRow(rows[i], body);
+		const rendered = renderRow(rows[i], clipLine(line.text));
 		const cost = Buffer.byteLength(rendered, "utf-8") + 1;
 		if (shown >= MAX_LINES) {
 			cutBy = "lines";

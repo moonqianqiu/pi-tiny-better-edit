@@ -4,7 +4,7 @@
  */
 
 import type { Line } from "./bytes.ts";
-import { type AnchorRow, buildAnchorRows, renderRow } from "./protocol.ts";
+import { type AnchorRow, buildAnchorRows, clipLine, renderRow } from "./protocol.ts";
 
 const MAX_ROWS = 200;
 
@@ -41,24 +41,34 @@ export function renderDiff(before: Line[], after: Line[], afterRows: AnchorRow[]
 	const beforeRows = buildAnchorRows(before);
 	const lines: string[] = [];
 	const visible: number[] = [];
-	let shown = 0;
 
-	// The cap counts removed and added rows together, and it is checked before a
-	// row is printed. The leading context is exempt: it is at most `context` rows,
-	// and it is what tells the model where the change sits.
-	const roomy = () => shown <= MAX_ROWS;
-	const emit = (mark: " " | "-" | "+", index: number, row: AnchorRow, text: string, anchorable: boolean) => {
-		lines.push(`${mark} ${renderRow(row, text)}`);
+	// The cap counts removed and added rows together, and it is a hard 200: the
+	// leading context (at most `context` rows) is exempt because it is what tells
+	// the model where the change sits, everything else shares what is left.
+	const leading = prefix - afterStart;
+	const removed = Math.max(0, before.length - suffix - prefix);
+	const added = Math.max(0, after.length - suffix - prefix);
+	const trailing = Math.max(0, afterEnd - (after.length - suffix));
+	let room = Math.max(0, MAX_ROWS - leading);
+	let printed = 0;
+
+	const emit = (mark: " " | "-" | "+", index: number, row: AnchorRow, text: string, anchorable: boolean, counts: boolean) => {
+		if (counts) {
+			if (room <= 0) return false;
+			room--;
+			printed++;
+		}
+		lines.push(`${mark} ${renderRow(row, clipLine(text))}`);
 		if (anchorable) visible.push(index);
-		shown++;
+		return true;
 	};
 
-	for (let i = afterStart; i < prefix; i++) emit(" ", i, afterRows[i], after[i].text, true);
-	for (let i = prefix; i < before.length - suffix && roomy(); i++) emit("-", i, beforeRows[i], before[i].text, false);
-	for (let i = prefix; i < after.length - suffix && roomy(); i++) emit("+", i, afterRows[i], after[i].text, true);
-	for (let i = after.length - suffix; i < afterEnd && roomy(); i++) emit(" ", i, afterRows[i], after[i].text, true);
+	for (let i = afterStart; i < prefix; i++) emit(" ", i, afterRows[i], after[i].text, true, false);
+	for (let i = prefix; i < before.length - suffix; i++) if (!emit("-", i, beforeRows[i], before[i].text, false, true)) break;
+	for (let i = prefix; i < after.length - suffix; i++) if (!emit("+", i, afterRows[i], after[i].text, true, true)) break;
+	for (let i = after.length - suffix; i < afterEnd; i++) if (!emit(" ", i, afterRows[i], after[i].text, true, true)) break;
 
-	const truncated = shown > MAX_ROWS;
+	const truncated = printed < removed + added + trailing;
 	if (truncated) lines.push(`… diff truncated`);
 
 	return {

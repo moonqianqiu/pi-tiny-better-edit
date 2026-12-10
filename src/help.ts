@@ -11,7 +11,7 @@ export function renderHelp(): string {
 
 Returns \`<path> · <n> lines\` then one row per line:
 
-    a1b2│function total(items) {
+    a1b│function total(items) {
 
 - The first 3 characters are the anchor. They are file-scoped and session-scoped.
 - No line numbers: an anchor is the address, so nothing rots when lines shift.
@@ -27,7 +27,7 @@ Returns \`<path> · <n> lines\` then one row per line:
     edit({ path, edits: [{ from, to?, text?, at? }], undo?, help? })
 
 - \`from\`/\`to\` are inclusive anchors. \`to\` defaults to \`from\` (one line).
-- \`text\` is file content, lines joined by \`\\n\`. Empty \`text\` deletes the range.
+- \`text\` is file content, lines joined by \`\\n\`. Empty (or omitted) \`text\` deletes the range.
 - \`at: "before" | "after"\` inserts next to the range instead of replacing it.
 - Every edit is resolved against the state you read. All of them apply, or none.
 - Overlapping ranges are refused before anything is written.
@@ -35,9 +35,9 @@ Returns \`<path> · <n> lines\` then one row per line:
 - Success returns a diff: \`-\` rows are dead anchors, \`+\` and context rows are live.
 
     edited src/cart.ts (-1 +1)
-    - k9bf│  let sum = 0;
-    + w4kq│  let sum = items.reduce((a, b) => a + b.price, 0);
-      d2xx│}
+    - k9b│  let sum = 0;
+    + w4k│  let sum = items.reduce((a, b) => a + b.price, 0);
+      d2x│}
 
 ## Anchors
 

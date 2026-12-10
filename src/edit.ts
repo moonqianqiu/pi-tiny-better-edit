@@ -23,7 +23,7 @@ import {
 } from "./bytes.ts";
 import { renderDiff } from "./diff.ts";
 import { ToolError, renderUnknown } from "./errors.ts";
-import { displayPath, resolvePath } from "./paths.ts";
+import { displayPath, realPath, resolvePath } from "./paths.ts";
 import { EDIT_DESCRIPTION, EDIT_EXAMPLE, EDIT_GUIDELINES, EDIT_SNIPPET, editSchema } from "./prompt.ts";
 import { renderHelp } from "./help.ts";
 import { indentDrift, renderDrift } from "./indent.ts";
@@ -98,10 +98,22 @@ function loopKey(edits: EditItem[]): string {
 	return JSON.stringify(edits.map((item) => [item.from, item.to ?? null, item.text ?? null, item.at ?? null]));
 }
 
-/** A copied row starts with `tag│`; writing that back would store the anchor as content. */
-function assertNoRowsPasted(items: EditItem[]): void {
+/**
+ * Text that cannot be written back, refused before the write rather than after:
+ *
+ *   - a copied row starts with `tag│`; writing that back stores the anchor as
+ *     content, and the next read then shows an anchor inside the file;
+ *   - a NUL byte makes the file binary, which `read` itself refuses — so a
+ *     write carrying one locks the model out of the file it just edited.
+ */
+function assertWritableText(items: EditItem[]): void {
 	for (const item of items) {
 		if (item.text === undefined) continue;
+		if (item.text.includes("\u0000")) {
+			throw new ToolError("E_BAD_SHAPE", "`text` contains a NUL byte, which would make the file binary.", {
+				next: "Remove the NUL; `read` refuses files that contain one.",
+			});
+		}
 		const offender = item.text.split("\n").find((line) => COPIED_ROW_PATTERN.test(line.trimStart()));
 		if (offender) {
 			throw new ToolError("E_BAD_SHAPE", "`text` still carries a `tag\u2502` prefix.", {
@@ -139,8 +151,9 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
 			}
 
-			const abs = resolvePath(params.path, ctx.cwd);
-			const display = displayPath(abs, ctx.cwd);
+			const requested = resolvePath(params.path, ctx.cwd);
+			const display = displayPath(requested, ctx.cwd);
+			const abs = await realPath(requested);
 
 			try {
 				// In-process queue first (cheap, ordered), then the file lock, which is
@@ -189,7 +202,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						if (items.length > MAX_EDITS) {
 							throw new ToolError("E_BAD_SHAPE", `${items.length} edits in one call; the limit is ${MAX_EDITS}.`);
 						}
-						assertNoRowsPasted(items);
+						assertWritableText(items);
 
 						const key = loopKey(items);
 						const attempt = attempts.get(abs);
@@ -219,7 +232,11 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						const afterText = bom + afterBody;
 
 						if (beforeText === afterBody) {
-							attempts.set(abs, { key, count: (attempt?.count ?? 0) + 1 });
+							// The count belongs to this exact edit. A different no-op is a
+							// different mistake, and inheriting the previous count would
+							// report "sent 4 times" on its second attempt.
+							const sameEdit = attempt?.key === key ? attempt.count : 0;
+							attempts.set(abs, { key, count: sameEdit + 1 });
 							throw new ToolError("E_NOOP", `nothing changed in ${display}.`, {
 								next: "The content you sent is already there; read the file if you meant a different line.",
 							});
@@ -352,7 +369,11 @@ async function undoLast(
 		abs,
 		display,
 		lines,
-		served: lines.map((_, index) => index),
+		// Undo restores bytes; it does not show anything. Anchors served before the
+		// edit stay valid (they were served, and their content is back), but rows
+		// the model never saw must not become editable just because they went
+		// through a restore.
+		served: [],
 	});
 	return {
 		content: [{ type: "text" as const, text: `undone ${display}` }],

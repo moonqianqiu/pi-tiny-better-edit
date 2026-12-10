@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -73,6 +73,22 @@ test("a lock left behind by a dead process is stolen", async () => {
 
 	await withFileLock(file, async () => writeFile(file, "stolen"), { staleMs: 1_000 });
 	assert.equal(await readFile(file, "utf-8"), "stolen");
+	await removeDir(dir);
+});
+
+test("a holder whose lock was stolen does not delete the new holder's lock", async () => {
+	const { dir, file } = await workspace();
+	const stale = await acquireFileLock(file, { staleMs: 60_000 });
+	// Age the lock file, then let a second caller steal it. The first holder is
+	// still alive — it just took longer than `staleMs` — and its release must not
+	// unlink a lock that now belongs to someone else.
+	const old = new Date(Date.now() - 60_000);
+	await utimes(lockPathFor(file), old, old);
+	const next = await acquireFileLock(file, { staleMs: 1_000 });
+	await stale();
+	assert.ok(await readFile(lockPathFor(file), "utf-8"), "the new holder's lock must still exist");
+	await next();
+	await assert.rejects(() => stat(lockPathFor(file)), /ENOENT/);
 	await removeDir(dir);
 });
 

@@ -50,7 +50,11 @@ export function applyEdits(lines: Line[], ranges: EditRange[]): Line[] {
 	}
 
 	const document = lines.map((line) => ({ ...line }));
-	for (let i = placements.length - 1; i >= 0; i--) replaceRange(document, placements[i]);
+	// Apply in coordinate order, deepest first — never in the order the model
+	// submitted. Submission order is arbitrary; a batch sent bottom-up would
+	// otherwise apply top-down against coordinates that no longer mean anything,
+	// and edit a line the model never named.
+	for (let i = sorted.length - 1; i >= 0; i--) replaceRange(document, sorted[i]);
 	return document;
 }
 

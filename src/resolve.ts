@@ -9,7 +9,7 @@
 
 import type { Line } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
-import { type AnchorRow, hasSameNeighbours, normalizeAnchor, renderRow } from "./protocol.ts";
+import { type AnchorRow, clipLine, hasSameNeighbours, normalizeAnchor, renderRow } from "./protocol.ts";
 import type { FileSnapshot, SnapshotStore } from "./snapshot.ts";
 
 export interface ResolvedAnchor {
@@ -37,7 +37,7 @@ function refuse(
 	abs: string,
 ): never {
 	const rows = store.adopt(abs, current, indexes);
-	const detail = indexes.slice(0, 5).map((i) => ` ${renderRow(rows[i], current[i].text)}`);
+	const detail = indexes.slice(0, 5).map((i) => ` ${renderRow(rows[i], clipLine(current[i].text))}`);
 	if (indexes.length > 5) detail.push(` … ${indexes.length - 5} more`);
 	throw new ToolError(code, message, { detail });
 }

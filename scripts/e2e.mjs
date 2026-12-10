@@ -59,7 +59,7 @@ const toolCall = (name, args) => ({
 	function: { name, arguments: JSON.stringify(args) },
 });
 
-/** `a1b2│body`, with an optional diff prefix or leading space, as read and edit print it. */
+/** `a1b│body`, with an optional diff prefix or leading space, as read and edit print it. */
 const ROW = /^\s*(?:[+-] )?([0-9a-hjkmnp-tv-z]{3})\u2502(.*)$/;
 
 function rows(text) {

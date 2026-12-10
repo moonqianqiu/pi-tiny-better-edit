@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { lstat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { anchorOf, rowsOf, workspace } from "./helpers.mjs";
+import { createJiti } from "jiti";
+import { anchorOf, plain, rowsOf, workspace } from "./helpers.mjs";
+
+const jiti = createJiti(import.meta.url);
 
 test("a second read window keeps the anchors from the first", async () => {
 	const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
@@ -149,6 +152,103 @@ test("a no-op is reported, and three in a row stop", async () => {
 		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: anchor, text: "a" }] }), /E_NOOP/);
 		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: anchor, text: "a" }] }), /E_NOOP/);
 		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: anchor, text: "a" }] }), /E_LOOP/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a no-op on a different edit starts its own count", async () => {
+	// The count is per edit, not per file: switching to another no-op used to
+	// inherit the previous one's tally and report "sent 4 times" on its second.
+	const ws = await workspace("a\nb\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const first = anchorOf(rows[0]);
+		const second = anchorOf(rows[1]);
+		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: first, text: "a" }] }), /E_NOOP/);
+		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: first, text: "a" }] }), /E_NOOP/);
+		// A different edit is a different mistake: its first attempt is still E_NOOP.
+		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: second, text: "b" }] }), /E_NOOP/);
+		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: second, text: "b" }] }), /E_NOOP/);
+		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: second, text: "b" }] }), /E_LOOP/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("text with a NUL byte is refused, so the file cannot become binary", async () => {
+	const ws = await workspace("a\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: "x\u0000y" }] }), /E_BAD_SHAPE/);
+		assert.equal(await ws.text(), "a\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("limit follows slice semantics, and zero is refused", async () => {
+	const ws = await workspace("a\nb\nc\n");
+	try {
+		const asked = (limit) => ws.read({ path: "a.ts", limit });
+		assert.match(plain(await asked(-1)), /a\.ts · lines 1-2 of 3/);
+		assert.match(plain(await asked(2)), /a\.ts · lines 1-2 of 3/);
+		await assert.rejects(() => asked(0), /E_BAD_SHAPE/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a batch sent bottom-up edits the lines it names", async () => {
+	const ws = await workspace("a\nb\nc\nd\ne\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await ws.edit({
+			path: "a.ts",
+			edits: [
+				{ from: anchorOf(rows[3]), text: "D1\nD2" },
+				{ from: anchorOf(rows[0]), text: "A1\nA2" },
+			],
+		});
+		assert.equal(await ws.text(), "A1\nA2\nb\nc\nD1\nD2\ne\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("editing through a symlink writes the file it points at", async (t) => {
+	const ws = await workspace("a\n");
+	try {
+		const link = join(ws.dir, "link.ts");
+		try {
+			await symlink(ws.file, link, "file");
+		} catch (error) {
+			// Creating a symlink needs a privilege Windows does not grant by default.
+			t.skip(`symlinks unavailable here: ${error.code}`);
+			return;
+		}
+		const rows = rowsOf(await ws.read({ path: "link.ts" }));
+		await ws.edit({ path: "link.ts", edits: [{ from: anchorOf(rows[0]), text: "b" }] });
+		assert.equal(await ws.text(), "b\n", "the target must hold the new content");
+		assert.equal((await lstat(link)).isSymbolicLink(), true, "the link must still be a link");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("undo does not authorize rows the model never saw", async () => {
+	const ws = await workspace("a\nb\nc\nd\ne\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts", limit: 2 }));
+		assert.equal(rows.length, 2);
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: "A" }] });
+		await ws.edit({ path: "a.ts", undo: true });
+
+		// The anchor of a row that was never served: the same file, same content,
+		// so the tag is the one a read would produce — but no read showed it.
+		const { buildAnchorRows } = await jiti.import("../src/protocol.ts");
+		const unseen = buildAnchorRows("a\nb\nc\nd\ne\n".split("\n").slice(0, 5).map((text) => ({ text, eol: "\n" })))[4];
+		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: unseen.tag, text: "E" }] }), /E_UNKNOWN/);
 	} finally {
 		await ws.cleanup();
 	}

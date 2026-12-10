@@ -82,10 +82,6 @@ export class SnapshotStore {
 		return buildAnchorRows(lines, this.files.get(abs)?.rows);
 	}
 
-	delete(abs: string): void {
-		this.files.delete(abs);
-	}
-
 	/**
 	 * Rebuild a file's snapshot from what is on disk now, authorizing the given
 	 * rows. Used when a refusal prints rows: the anchors it shows must be usable,

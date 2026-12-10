@@ -9,7 +9,7 @@ const { applyEdits } = await jiti.import("../src/apply.ts");
 
 const line = (text, eol = "\n") => ({ text, eol });
 
-test("anchors are 3 base62 characters", () => {
+test("anchors are 3 base32 characters", () => {
 	const rows = buildAnchorRows([line("a"), line("b")]);
 	for (const row of rows) {
 		assert.equal(row.tag.length, ANCHOR_LENGTH);
@@ -83,6 +83,27 @@ test("edits apply bottom-up regardless of order", () => {
 		{ start: 0, end: 0, newLines: ["A"] },
 	]);
 	assert.equal(joinLines(out), "A\nb\nC\nd\n");
+});
+
+test("a batch sent bottom-up still lands where the model pointed", () => {
+	// Submission order must not matter once an earlier edit changes the line
+	// count: with the coordinates applied in submission order, the second edit
+	// drifts and overwrites a line nobody named.
+	const doc = [line("a"), line("b"), line("c"), line("d"), line("e")];
+	const out = applyEdits(doc, [
+		{ start: 3, end: 3, newLines: ["D1", "D2"] },
+		{ start: 0, end: 0, newLines: ["A1", "A2"] },
+	]);
+	assert.equal(joinLines(out), "A1\nA2\nb\nc\nD1\nD2\ne\n");
+});
+
+test("a deletion and an insertion in one batch keep their coordinates", () => {
+	const doc = [line("a"), line("b"), line("c"), line("d")];
+	const out = applyEdits(doc, [
+		{ start: 3, end: 3, newLines: [] },
+		{ start: 1, end: 1, newLines: ["b1", "b2", "b3"] },
+	]);
+	assert.equal(joinLines(out), "a\nb1\nb2\nb3\nc\n");
 });
 
 test("overlapping ranges are refused", () => {

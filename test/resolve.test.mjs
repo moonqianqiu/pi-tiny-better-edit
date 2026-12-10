@@ -31,8 +31,23 @@ test("a line that moved is rebased silently", () => {
 	assert.equal(resolved.shifted, true);
 });
 
-test("a changed line fails closed with the current rows", () => {
-	const { store, snapshot } = snapshotOf([line("a"), line("b"), line("c")]);
+test("a rejection never hands back a line too long to show", () => {
+	// The recovery path is the plugin's selling point; a 60KB line printed in a
+	// rejection fills the context it was meant to save.
+	const long = "x".repeat(60 * 1024);
+	const { store, snapshot } = snapshotOf([line("a"), line(long)]);
+	const tag = snapshot.rows[1].tag;
+	const current = [line("a"), line(`${long}!`)];
+	assert.throws(
+		() => resolveAnchor(snapshot, current, tag, store),
+		(error) =>
+			error.code === "E_STALE" &&
+			error.detail.some((row) => row.includes("[line is 60KB, too long to show]")) &&
+			!error.detail.some((row) => row.includes(long)),
+	);
+});
+
+test("a changed line fails closed with the current rows", () => {	const { store, snapshot } = snapshotOf([line("a"), line("b"), line("c")]);
 	const tag = snapshot.rows[1].tag;
 	const current = [line("a"), line("B!"), line("c")];
 	assert.throws(

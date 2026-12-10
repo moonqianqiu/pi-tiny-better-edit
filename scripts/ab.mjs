@@ -7,12 +7,33 @@
 // Credentials come from .testkey (LLM_BASE_URL / LLM_API_KEY / LLM_MODEL), which
 // is gitignored. The key is never printed.
 import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const PI = process.env.PI_BIN ?? join(ROOT, "pi", process.platform === "win32" ? "pi.exe" : "pi");
+
+// The same pi the e2e run uses: the dev dependency, resolved through its own
+// manifest. A local `./pi` checkout is gone, and a hard-coded path to it made
+// `npm run ab` fail before it took a single measurement.
+function piCommand() {
+	if (process.env.PI_BIN) return { command: process.env.PI_BIN, prefix: [] };
+	const entry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+	let dir = dirname(entry);
+	while (!existsSync(join(dir, "package.json"))) {
+		const parent = dirname(dir);
+		if (parent === dir) throw new Error("pi-coding-agent: no package.json found");
+		dir = parent;
+	}
+	const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf-8"));
+	const bin = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.pi;
+	if (!bin) throw new Error("pi-coding-agent: no `pi` bin in its manifest");
+	return { command: process.execPath, prefix: [join(dir, bin)] };
+}
+
+const PI = piCommand();
 const EXT = join(ROOT, "index.ts");
 // Plays "the file changed between your read and your edit"; see scripts/stale.ts.
 const STALE = join(ROOT, "scripts", "stale.ts");
@@ -160,7 +181,7 @@ function run(file, { plugin, prompt, inject, expect }) {
 			"--print",
 			prompt,
 		];
-		const child = spawn(PI, cli, {
+		const child = spawn(PI.command, [...PI.prefix, ...cli], {
 			cwd: dir,
 			env: {
 				...process.env,
