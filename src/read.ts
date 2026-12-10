@@ -32,11 +32,20 @@ export type ReadBlock = { type: "text"; text: string } | { type: "image"; data: 
 /** Formats every provider takes inline; anything else is transcoded first. */
 const INLINE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
+/** What `read` needs from the tool context: where it is, and what is looking. */
+type ReadContext = Pick<ExtensionContext, "cwd" | "model">;
+type Model = ReadContext["model"];
+
 export interface ReadOutcome {
 	blocks: ReadBlock[];
 	lines: number;
 	/** Set when an image went to a model that cannot read one. */
 	imageUnsupportedByModel?: string;
+}
+
+/** What the model gets when there is an image it cannot be shown. */
+function notShown(display: string, mimeType: string, why: string): ReadBlock[] {
+	return [{ type: "text", text: `Read image file [${display}] [${mimeType}]\n[Not shown: ${why}]` }];
 }
 
 /**
@@ -45,38 +54,30 @@ export interface ReadOutcome {
  * so this mirrors the built-in path: transcode what has to be transcoded, fit
  * the image to the model's limits, and say what was changed.
  */
-async function imageBlocks(
-	buffer: Buffer,
-	mimeType: string,
-	display: string,
-	model: Pick<ExtensionContext, "model">["model"],
-): Promise<ReadBlock[]> {
+async function imageBlocks(buffer: Buffer, mimeType: string, display: string, model: Model): Promise<ReadBlock[]> {
 	let bytes: Uint8Array = buffer;
 	let mime = mimeType;
 	let convertedFrom: string | undefined;
 	if (!INLINE_MIME.has(mimeType)) {
 		// BMP sniffs as an image but no provider accepts it inline.
 		const png = await convertToPng(buffer.toString("base64"), mimeType);
-		if (!png) return [{ type: "text", text: `Read image file [${display}] [${mimeType}]\n[Not shown: no inline format for it.]` }];
+		if (!png) return notShown(display, mimeType, "no inline format for it.");
 		bytes = Buffer.from(png.data, "base64");
 		mime = png.mimeType;
 		convertedFrom = mimeType;
 	}
 
 	const resized = await resizeImage(bytes, mime, model?.inputLimits?.images?.resize);
-	if (!resized) {
-		// Either the image cannot be squeezed under the limit or the resizer is
-		// unavailable. Sending the original would exceed the very limit that failed.
-		return [{ type: "text", text: `Read image file [${display}] [${mime}]\n[Not shown: it could not be resized under the inline limit.]` }];
-	}
+	// Either the image cannot be squeezed under the limit or the resizer is
+	// unavailable. Sending the original would exceed the very limit that failed.
+	if (!resized) return notShown(display, mime, "it could not be resized under the inline limit.");
 
 	const hints: string[] = [];
 	if (convertedFrom) hints.push(`[Image converted from ${convertedFrom} to ${resized.mimeType}.]`);
 	const dimension = formatDimensionNote(resized);
 	if (dimension) hints.push(dimension);
-	const header = `Read image file [${display}] [${resized.mimeType}]`;
 	return [
-		{ type: "text", text: hints.length > 0 ? `${header}\n${hints.join("\n")}` : header },
+		{ type: "text", text: [`Read image file [${display}] [${resized.mimeType}]`, ...hints].join("\n") },
 		{ type: "image", data: resized.data, mimeType: resized.mimeType },
 	];
 }
@@ -85,7 +86,7 @@ export async function readFileAsRows(
 	rawPath: string,
 	offset: number | string | undefined,
 	limit: number | undefined,
-	ctx: Pick<ExtensionContext, "cwd" | "model">,
+	ctx: ReadContext,
 	snapshots: SnapshotStore,
 ): Promise<ReadOutcome> {
 	const cwd = ctx.cwd;
@@ -214,11 +215,10 @@ export function createReadTool(snapshots: SnapshotStore) {
 				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
 			}
 			const outcome = await readFileAsRows(params.path, params.offset, params.limit, ctx, snapshots);
+			const unsupported = outcome.imageUnsupportedByModel;
 			return {
 				content: outcome.blocks,
-				details: outcome.imageUnsupportedByModel
-					? { lines: outcome.lines, imageUnsupportedByModel: outcome.imageUnsupportedByModel }
-					: { lines: outcome.lines },
+				details: unsupported ? { lines: outcome.lines, imageUnsupportedByModel: unsupported } : { lines: outcome.lines },
 			};
 		},
 	};

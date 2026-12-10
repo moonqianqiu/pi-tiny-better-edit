@@ -226,7 +226,9 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						}
 						attempts.delete(abs);
 
-						// Diff first: a write must never succeed and then fail to render.
+						// Render before writing: a write must never succeed and then fail to
+						// render. The rows it prints are the rows the snapshot stores, so
+						// the anchors in this reply are the ones `put` authorizes.
 						const afterRows = snapshots.rowsFor(abs, after);
 						const diff = renderDiff(current, after, afterRows);
 						const drift = renderDrift(indentDrift(current, ranges));

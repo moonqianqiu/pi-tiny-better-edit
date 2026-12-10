@@ -77,6 +77,28 @@ function identityOf(k: number, text: string): string {
 	return `${k}\u0000${text}`;
 }
 
+/** The tag this identity already owns, or the first free one it salts into. */
+function claimTag(identity: string, taken: Map<string, string>): string {
+	for (let salt = 0; ; salt++) {
+		const candidate = encodeAnchor(hash32(`${identity}\u0000${salt}`));
+		const owner = taken.get(candidate);
+		if (owner === identity) return candidate;
+		if (owner === undefined) {
+			taken.set(candidate, identity);
+			return candidate;
+		}
+		// The space is finite, so a full one can never be searched successfully —
+		// and this loop is synchronous, so abort never gets a turn either.
+		if (taken.size === ANCHOR_SPACE) {
+			throw new ToolError(
+				"E_TOO_LARGE",
+				`all ${ANCHOR_SPACE} anchors are taken, so this file cannot be re-anchored.`,
+				{ next: "Read it again in a fresh session, or use another tool for it." },
+			);
+		}
+	}
+}
+
 /**
  * Build anchors for a whole file. Deterministic for the same line array, so a
  * snapshot can be rebuilt and compared without storing tags.
@@ -110,33 +132,11 @@ export function buildAnchorRows(lines: Line[], previous: readonly AnchorRow[] = 
 		const text = lines[i].text;
 		const k = seen.get(text) ?? 0;
 		seen.set(text, k + 1);
-		const identity = identityOf(k, text);
-		let tag = "";
-		for (let salt = 0; ; salt++) {
-			const candidate = encodeAnchor(hash32(`${identity}\u0000${salt}`));
-			const owner = taken.get(candidate);
-			if (owner === identity) {
-				tag = candidate;
-				break;
-			}
-			if (owner === undefined) {
-				taken.set(candidate, identity);
-				tag = candidate;
-				break;
-			}
-			if (taken.size === ANCHOR_SPACE) {
-				throw new ToolError(
-					"E_TOO_LARGE",
-					`all ${ANCHOR_SPACE} anchors are taken, so this file cannot be re-anchored.`,
-					{ next: "Read it again in a fresh session, or use another tool for it." },
-				);
-			}
-		}
 		rows[i] = {
 			index: i,
 			text,
 			k,
-			tag,
+			tag: claimTag(identityOf(k, text), taken),
 			before: i === 0 ? null : lines[i - 1].text,
 			after: i === lines.length - 1 ? null : lines[i + 1].text,
 		};
