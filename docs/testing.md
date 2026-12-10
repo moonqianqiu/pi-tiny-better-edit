@@ -17,14 +17,7 @@
 
 脚本化模型按工具的**真实返回**决定下一步，所以它测的是"模型能不能用"，不是"函数能不能跑"。
 
-1. 读 → 改 → 结果带新锚 → 用新锚再改（不 re-read）
-2. 读 → 外部插入 3 行 → 改（静默重定位成功）
-3. 读 → 外部改目标行 → 改（`E_STALE` + 回吐 → 一次重试成功）
-4. 跨文件串用锚点（`E_FOREIGN`）
-5. 批量中一条区间重叠（`E_OVERLAP`，文件字节不变）
-6. 把 `x9k2│` 前缀抄进 `text`（`E_BAD_SHAPE`）
-7. 同一 no-op 连打 3 次（`E_LOOP`）
-8. 模拟 rename 失败（三态 `UNKNOWN` → 模型改 read）
+这一层**只有三条**，每条都要起一个真 pi 进程、跑十几秒。多加一条的判据不是"想到了一个场景"，而是"这条的正确性依赖模型在上一轮看到了什么"——不依赖的，放在单测里更快也更好定位。
 
 **已验证（`npm run e2e`，真机 pi（当前 devDep 1.9.0）+ 本地 OpenAI 兼容 mock 端点）**：
 
@@ -37,6 +30,8 @@
 第 2 条第一次跑就抓到一个真 bug：`E_STALE` 回吐里的"新锚"是 `windowRows` 临时重建的，从未进过快照，模型照着它重试只会拿到 `E_UNKNOWN`——**声称的零成本恢复其实是假的**。修法是拒绝路径上把回吐的窗口行 `adopt` 进快照（`SnapshotStore.adopt`），并发抖的 `next` 文案由"Read the file again"改成"Retry with the fresh anchor printed below"。单测（`the anchor printed in a rejection can be used immediately`）与 e2e 双重锁住。
 
 第 3 条同时验证了"diff 里的新锚可用"这条免 read 承诺；它此前失效过一次，原因是 `servedFrom/servedTo` 按范围授权，与实际印出的行并不一致。
+
+另外五类拒绝路径不进这一层：跨文件串用锚点（`E_FOREIGN`）、批量区间重叠（`E_OVERLAP`）、把 `x9k2│` 前缀抄进 `text`（`E_BAD_SHAPE`）、同一 no-op 连打（`E_LOOP`）、写失败三态（`UNKNOWN`）。它们的正确性在返回值里就能判定，不需要模型参与，因此在 `test/tools.test.mjs` 与 `test/edge.test.mjs` 里按错误码直接断言——跑 80 条只要几秒，挂掉时能指出是哪一行。
 
 CI 把 e2e 跑两遍：锁定版本（上次发版对着的那版）与 `@latest`（用户正在跑的）。第二遍红，说明插件需要改，且应该在这里被发现，而不是在某个会话里。
 
