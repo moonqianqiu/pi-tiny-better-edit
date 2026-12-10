@@ -156,17 +156,4 @@ test("keeping the indentation is silent, and a reshape is not compared", async (
 	}
 });
 
-test("a GBK file is readable, refused for edit, and told how to fix it", async () => {
-	// "你好\n" in GB18030: valid bytes, invalid UTF-8.
-	const ws = await workspace(Buffer.from([0xc4, 0xe3, 0xba, 0xc3, 0x0a]));
-	try {
-		const read = plain(await ws.read({ path: "a.ts" }));
-		assert.match(read, /not UTF-8/);
-		await assert.rejects(
-			() => ws.edit({ path: "a.ts", edits: [{ from: "abc", text: "x" }] }),
-			(error) => /E_ENCODING/.test(error.message) && /UTF-8/.test(error.message) && /iconv/.test(error.message),
-		);
-	} finally {
-		await ws.cleanup();
-	}
-});
+// GBK coverage lives in encoding.test.mjs, which owns the byte fixtures.

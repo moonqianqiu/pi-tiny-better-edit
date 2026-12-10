@@ -62,7 +62,8 @@ Returns \`<path> · <n> lines\` then one row per line:
 | ranges overlap | \`E_OVERLAP\`, nothing written |
 | content identical | \`E_NOOP\`; three in a row become \`E_LOOP\` |
 | write failed | \`E_IO\` + \`publication: UNKNOWN\`: read before retrying |
-| not UTF-8, or UTF-16/32 | \`E_ENCODING\`, nothing written |
+| neither UTF-8 nor GBK, or UTF-16/32 | \`E_ENCODING\`, nothing written |
+| character GBK cannot hold | \`E_ENCODING\` naming it, nothing written |
 
 \`UNKNOWN\` means the write may or may not have landed.
 
@@ -71,7 +72,10 @@ Returns \`<path> · <n> lines\` then one row per line:
 - Line endings are per line and copied from the file: CRLF stays CRLF, LF stays LF, mixed stays mixed.
 - A file that ends without a newline still ends without one.
 - BOM is stripped for display and preserved on write.
-- Invalid UTF-8 can be read but not edited.
+- GBK files are read as Chinese and written back as GBK; the read header says \`· GBK, no emoji\`.
+  A character GBK has no bytes for (emoji, most scripts beyond Chinese/ASCII) is refused,
+  never re-encoded: the file's encoding is a fact about the file, not a parameter.
+- Bytes that are neither UTF-8 nor GBK can be read but not edited.
 - \`text\` is forgiving: a stray trailing CR is dropped, and one trailing newline is ignored.
 
 ## Indentation

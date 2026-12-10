@@ -2,6 +2,18 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.3.0 — 2026-12-10
+
+**GBK.** Until now a GBK file was readable only as replacement characters and refused for edit, which in practice means "this file does not work here". On Windows that is not an edge case.
+
+- Detection is a proof, not a guess: decode as GBK strictly, re-encode, and accept only if the bytes come back identical. Anything that merely decodes is refused as before, because a wrong guess would be written back as corruption.
+- The encoder is derived from Node's own ICU decoder instead of a shipped table (~24k entries, built once on the first write, ~30 ms), so it agrees with the decoder that accepted the file by construction. No runtime dependency was added.
+- An edit writes the file back in the encoding it had. A character GBK cannot hold — an emoji — is refused with that character named, and nothing is written: the file's encoding is a fact about the file, not a parameter.
+- `read` says `· GBK, no emoji` in its header, which is the whole warning budget: 6 tokens, only for GBK files, and it saves a ~2,000-token turn the first time it is right. The resident prompt is unchanged at 487.
+- Known corners: one or two GBK characters inside an otherwise ASCII file can be valid UTF-8 by accident and are read that way; U+3000 has two byte pairs, and a file using the second one fails the round trip and stays refused.
+
+Also fixes `npm run audit`, which had pinned a line number in `src/read.ts` that later became blank — the built-in tool rejected the empty `oldText` and the script died. It now picks a unique line from the fixture.
+
 ## 0.2.1 — 2026-12-10
 
 Documentation only: the benchmark claim was too generous, and the README said so less clearly than it should.

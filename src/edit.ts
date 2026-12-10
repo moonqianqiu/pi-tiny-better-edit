@@ -7,7 +7,7 @@ import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { applyEdits, type EditRange } from "./apply.ts";
-import { type Line, assertEditableEncoding, decodeBytes, decodeUtf8, joinLines, statFile, textToLines, withVirtualEmptyLine, writeFileAtomic } from "./bytes.ts";
+import { type Encoding, type Line, NotInGbk, assertEditableEncoding, decodeBytes, encodeGbk, joinLines, statFile, textToLines, withVirtualEmptyLine, writeFileAtomic } from "./bytes.ts";
 import { renderDiff } from "./diff.ts";
 import { ToolError, renderUnknown } from "./errors.ts";
 import { displayPath, resolvePath } from "./paths.ts";
@@ -144,14 +144,13 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						const info = await statFile(abs);
 						const buffer = await readFile(abs);
 						assertEditableEncoding(buffer, display);
-						const probe = decodeUtf8(buffer.subarray(0, Math.min(buffer.length, 1 << 20)));
-						if (probe.invalid) {
-							throw new ToolError("E_ENCODING", `${display} is not valid UTF-8; an edit would corrupt it.`, {
+
+						const decodedBefore = decodeBytes(buffer);
+						if (decodedBefore.invalidUtf8) {
+							throw new ToolError("E_ENCODING", `${display} is neither UTF-8 nor GBK; an edit would corrupt it.`, {
 								next: "Convert it to UTF-8 first (for example `iconv -f GB18030 -t UTF-8`), then retry.",
 							});
 						}
-
-						const decodedBefore = decodeBytes(buffer);
 						const before = decodedBefore.lines;
 						const bom = decodedBefore.bom;
 						const current = withVirtualEmptyLine(before);
@@ -206,9 +205,14 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						const diff = renderDiff(current, after);
 						const drift = renderDrift(indentDrift(current, ranges));
 
+						// Encoding is decided before the write attempt: a character the
+						// file's encoding cannot hold must not look like a failed write,
+						// because a failed write is reported with publication UNKNOWN.
+						const bytesToWrite = encodeFor(afterText, decodedBefore.encoding, display);
+
 						aborted();
 						try {
-							await writeFileAtomic(abs, afterText, info.mode);
+							await writeFileAtomic(abs, bytesToWrite, info.mode);
 						} catch (error) {
 							throw new ToolError("E_IO", `writing ${display} failed: ${(error as Error).message}`, {
 								next: "Check the file on disk before retrying; the edit may have landed.",
@@ -258,6 +262,24 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 }
 
 /**
+ * The model writes characters; the file holds bytes in whatever encoding it
+ * already had. A character GBK cannot represent is refused, never converted:
+ * silently switching the file to another encoding would change what every other
+ * tool in the session reads back.
+ */
+function encodeFor(text: string, encoding: Encoding, display: string): string | Buffer {
+	if (encoding === "utf-8") return text;
+	try {
+		return encodeGbk(text);
+	} catch (error) {
+		if (!(error instanceof NotInGbk)) throw error;
+		throw new ToolError("E_ENCODING", `${display} is GBK, and ${error.message}.`, {
+			next: "Use Chinese or ASCII text, or convert the file to UTF-8 first; nothing was written.",
+		});
+	}
+}
+
+/**
  * Terminators are invisible to the model (`\r` is stripped from every row), so
  * an edit that moves a line from one ending to another has to say so.
  */
@@ -288,7 +310,7 @@ async function undoLast(
 			next: "Read the file and make the opposite edit instead.",
 		});
 	}
-	await writeFileAtomic(abs, record.before, info.mode);
+	await writeFileAtomic(abs, encodeFor(record.before, current.encoding, display), info.mode);
 	undoRecords.delete(abs);
 	const restored: Line[] = decodeBytes(Buffer.from(record.before, "utf-8")).lines;
 	const lines = withVirtualEmptyLine(restored);

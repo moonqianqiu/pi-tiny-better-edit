@@ -90,7 +90,8 @@ edited src/cart.ts (-1 +1)
 ## Bytes
 
 - Line endings are per line and copied from the file: CRLF stays CRLF, LF stays LF, mixed stays mixed. A file that ends without a newline still ends without one.
-- BOM is stripped for display and preserved on write. Invalid UTF-8 can be read but not edited; UTF-16/32 is refused outright.
+- BOM is stripped for display and preserved on write.
+- GBK files are read as Chinese and written back as GBK; the read header ends in `· GBK, no emoji`. A character GBK has no bytes for is refused and named, never re-encoded — the file's encoding is a fact about the file, not a parameter. UTF-16/32 is refused outright; bytes that are neither UTF-8 nor GBK can be read but not edited.
 - Writes go through a temp file, `fsync`, and `rename`, inside the host's per-file mutation queue.
 
 ## Cost

@@ -112,7 +112,13 @@ export async function readFileAsRows(
 
 	const total = lines.length;
 	const range = !empty && start === 0 && shown === total ? `${total} lines` : `lines ${start + 1}-${start + shown} of ${total}`;
-	const flags = `${decoded.bom ? " · BOM" : ""}${decoded.invalidUtf8 ? " · not UTF-8" : ""}`;
+	// The flag is how the model learns the file is not UTF-8: it costs nothing
+	// when the file is UTF-8, and it is the only warning before an edit tries to
+	// write a character GBK has no bytes for. "no emoji" is 3 more tokens on a
+	// GBK read and saves a ~2,000-token turn the first time it is right.
+	const flags = `${decoded.bom ? " · BOM" : ""}${
+		decoded.invalidUtf8 ? " · not UTF-8" : decoded.encoding === "gbk" ? " · GBK, no emoji" : ""
+	}`;
 	const header = `${display} · ${empty ? "empty" : range}${flags}`;
 
 	const chunks: string[] = [header, ...served];

@@ -20,9 +20,13 @@ export interface Line {
 export interface Decoded {
 	lines: Line[];
 	bom: string;
-	/** True when the bytes are not valid UTF-8 (decoded with U+FFFD). */
+	/** True when the bytes are neither UTF-8 nor GBK (decoded with U+FFFD). */
 	invalidUtf8: boolean;
+	/** How the bytes were read, and therefore how an edit has to write them. */
+	encoding: Encoding;
 }
+
+export type Encoding = "utf-8" | "gbk";
 
 export const BOM = "\uFEFF";
 
@@ -58,7 +62,84 @@ export function decodeBytes(buffer: Buffer): Decoded {
 		body = buffer.subarray(3);
 	}
 	const text = decodeUtf8(body);
-	return { lines: splitLines(text.text), bom, invalidUtf8: text.invalid };
+	if (!text.invalid) return { lines: splitLines(text.text), bom, invalidUtf8: false, encoding: "utf-8" };
+	const gbk = decodeGbk(body);
+	if (gbk !== undefined) return { lines: splitLines(gbk), bom, invalidUtf8: false, encoding: "gbk" };
+	return { lines: splitLines(text.text), bom, invalidUtf8: true, encoding: "utf-8" };
+}
+
+/**
+ * GBK is only accepted when the bytes survive a round trip unchanged: decode,
+ * re-encode, compare. A decoder that merely does not throw is not proof — the
+ * wrong guess would be written back as corruption, and the file would look
+ * fine until someone opened it in another editor.
+ */
+export function decodeGbk(body: Buffer): string | undefined {
+	let text: string;
+	try {
+		text = new TextDecoder("gbk", { fatal: true }).decode(body);
+	} catch {
+		return undefined;
+	}
+	try {
+		return encodeGbk(text).equals(body) ? text : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A character GBK has no bytes for. Named, so the message can say which one. */
+export class NotInGbk extends Error {
+	constructor(readonly char: string) {
+		super(`${JSON.stringify(char)} does not exist in GBK`);
+		this.name = "NotInGbk";
+	}
+}
+
+let gbkEncodeTable: Map<string, [number, number]> | undefined;
+
+/**
+ * GBK's encoder, derived from Node's own decoder rather than shipped as a
+ * table: walk every two-byte sequence, keep the ones that decode to a single
+ * character. ~24k entries, built once on first write to a GBK file (~30 ms),
+ * and by construction it agrees with the decoder that accepted the file.
+ */
+function gbkEncoder(): Map<string, [number, number]> {
+	if (gbkEncodeTable) return gbkEncodeTable;
+	const table = new Map<string, [number, number]>();
+	const decoder = new TextDecoder("gbk", { fatal: true });
+	for (let lead = 0x81; lead <= 0xfe; lead++) {
+		for (let trail = 0x40; trail <= 0xfe; trail++) {
+			if (trail === 0x7f) continue;
+			let char: string;
+			try {
+				char = decoder.decode(Buffer.from([lead, trail]));
+			} catch {
+				continue;
+			}
+			// U+3000 and friends map from two different pairs; the first wins,
+			// and a file that used the other one fails the round trip above.
+			if (char.length === 1 && !table.has(char)) table.set(char, [lead, trail]);
+		}
+	}
+	gbkEncodeTable = table;
+	return table;
+}
+
+export function encodeGbk(text: string): Buffer {
+	const table = gbkEncoder();
+	const bytes: number[] = [];
+	for (const char of text) {
+		const code = char.codePointAt(0) ?? 0;
+		if (code < 0x80) {
+			bytes.push(code);
+			continue;
+		}
+		const pair = table.get(char);
+		if (!pair) throw new NotInGbk(char);
+		bytes.push(pair[0], pair[1]);
+	}
+	return Buffer.from(bytes);
 }
 
 export function decodeUtf8(body: Buffer): { text: string; invalid: boolean } {
@@ -163,7 +244,7 @@ export async function statFile(abs: string): Promise<FileStat> {
 }
 
 /** temp file + fsync + rename, so a reader never sees a half-written file. */
-export async function writeFileAtomic(abs: string, content: string, mode: number): Promise<void> {
+export async function writeFileAtomic(abs: string, content: string | Buffer, mode: number): Promise<void> {
 	const directory = dirname(abs);
 	const temp = join(directory, `.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`);
 	let handle: Awaited<ReturnType<typeof open>> | undefined;

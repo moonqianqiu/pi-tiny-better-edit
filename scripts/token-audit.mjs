@@ -83,7 +83,13 @@ console.log(`total ours ${oursTotal}   built-in ${builtinTotal}   delta ${oursTo
 const root = await mkdtemp(join(tmpdir(), "pi-token-audit-"));
 const source = (await readFile(join(ROOT, "src/read.ts"), "utf-8")).split("\n").slice(0, 200);
 const original = `${source.join("\n")}\n`;
-const TARGET = 40;
+// A fixed line number used to rot every time read.ts changed, and an empty line
+// makes the built-in edit reject `oldText` outright. Pick a line that is unique
+// in the fixture instead, so the measurement survives edits to the source file.
+const TARGET = source.findIndex(
+	(line) => line.trim() !== "" && !line.trimStart().startsWith("//") && source.filter((other) => other === line).length === 1,
+);
+if (TARGET < 0) throw new Error("no unique line to target in src/read.ts");
 const replacement = "const budget = MAX_LINES * 4; // tuned";
 
 async function fresh(name) {
