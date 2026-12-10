@@ -13,7 +13,7 @@ npm run e2e        # real pi, scripted model: read → edit, stale repair, chain
 
 `npm run check` is what CI runs and what `prepublishOnly` gates on. Tests live in `test/`: `core` (anchors, apply, overlap), `resolve` (rebase, ambiguity, staleness), `tools` (both tools end to end against temp files), `edge` (empty file, no trailing newline, oversized line), `lock` (three processes counting through the lock), `real` (real bytes on a real disk: mixed CRLF/LF, BOM, 2500 lines, PNG, NUL, GBK, indentation drift).
 
-`npm run e2e` needs the pi binary at `./pi` (or `PI_BIN=/path/to/pi`). It runs pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip.
+`npm run e2e` spawns a real pi against a local mock endpoint that reacts to what the tools actually return, so it fails if the extension does not load, the schema is rejected, or an anchor does not round-trip. It uses the pi CLI from the dev dependency (`@earendil-works/pi-coding-agent`), run through the current node so it works on Windows too; `PI_BIN=/path/to/pi` overrides it. No local pi checkout is needed.
 
 `npm run ab` needs `.testkey` in the repo root (gitignored):
 
@@ -78,5 +78,5 @@ git checkout --detach FETCH_HEAD
 ## Repository notes
 
 - `.gitattributes` pins `* text=auto eol=lf`; the byte tests in `test/real.test.mjs` construct their own CRLF fixtures, so they do not depend on checkout settings.
-- `pi/` (a local pi checkout used by `npm run e2e`), `node_modules/`, and `.testkey` are gitignored.
+- `pi/` (a local pi checkout, no longer needed by anything), `node_modules/`, and `.testkey` are gitignored.
 - `docs/` is not published, so links from `README.md` to `docs/` use absolute GitHub URLs to work on the npm page too.
