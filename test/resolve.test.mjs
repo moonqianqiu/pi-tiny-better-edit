@@ -79,6 +79,28 @@ test("duplicate lines are disambiguated by occurrence", () => {
 	assert.equal(resolved.index, 1);
 });
 
+test("a duplicate line still rebases silently while its neighbours hold", () => {
+	const { store, snapshot } = snapshotOf([line("a"), line("}"), line("b"), line("}"), line("c"), line("}")]);
+	const tag = snapshot.rows[3].tag;
+	// The file grew somewhere else; the served line is untouched.
+	const current = [line("z"), ...snapshot.lines.map((row) => line(row.text))];
+	const resolved = resolveAnchor(snapshot, current, tag, store);
+	assert.equal(resolved.index, 4);
+	assert.equal(current[resolved.index].text, "}");
+});
+
+test("a duplicate group that swapped a member refuses instead of editing a stranger", () => {
+	// The served line is now "B!", and an identical "}" appeared elsewhere, so the
+	// group size still happens to be 3. Position alone would edit the wrong line.
+	const { store, snapshot } = snapshotOf([line("a"), line("}"), line("b"), line("}"), line("c"), line("}")]);
+	const tag = snapshot.rows[3].tag;
+	const current = [line("a"), line("}"), line("b"), line("B!"), line("c"), line("}"), line("}")];
+	assert.throws(
+		() => resolveAnchor(snapshot, current, tag, store),
+		(error) => error.code === "E_AMBIG" && error.detail.length > 0,
+	);
+});
+
 test("a changed duplicate group reports candidates", () => {
 	const { store, snapshot } = snapshotOf([line("b"), line("q")]);
 	const tag = snapshot.rows[0].tag;

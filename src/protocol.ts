@@ -13,6 +13,7 @@
  */
 
 import type { Line } from "./bytes.ts";
+import { ToolError } from "./errors.ts";
 
 const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 const ANCHOR_SPACE = ALPHABET.length ** 3; // 32,768
@@ -26,8 +27,15 @@ export interface AnchorRow {
 	text: string;
 	/** occurrence index among identical lines */
 	k: number;
-	groupCount: number;
 	tag: string;
+	/**
+	 * The lines on either side when this row was built, or null at a file edge.
+	 * They cost the model nothing — they never reach a prompt — and they are how
+	 * a candidate is told apart from a different line that happens to hold the
+	 * same text.
+	 */
+	before: string | null;
+	after: string | null;
 }
 
 /** FNV-1a, then a final avalanche so short inputs spread well. */
@@ -70,11 +78,19 @@ export function normalizeAnchor(value: string): string {
  *
  * Collisions (same tag for different content) are resolved by salting, which
  * only shifts the later of the two colliding lines.
+ *
+ * Salting needs a free tag, so the space is also the line limit: past it the
+ * search could never succeed, and an unbounded loop there would hang the agent
+ * with no error and no way for the abort signal to fire.
  */
 export function buildAnchorRows(lines: Line[]): AnchorRow[] {
-	const counts = new Map<string, number>();
-	for (const line of lines) counts.set(line.text, (counts.get(line.text) ?? 0) + 1);
-
+	if (lines.length > ANCHOR_SPACE) {
+		throw new ToolError(
+			"E_TOO_LARGE",
+			`the file has ${lines.length} lines, but a 3-character anchor only addresses ${ANCHOR_SPACE}.`,
+			{ next: "Anchors are unavailable for a file this size; use another tool for it." },
+		);
+	}
 	const seen = new Map<string, number>();
 	const taken = new Map<string, string>();
 	const rows: AnchorRow[] = new Array(lines.length);
@@ -97,9 +113,26 @@ export function buildAnchorRows(lines: Line[]): AnchorRow[] {
 				break;
 			}
 		}
-		rows[i] = { index: i, text, k, groupCount: counts.get(text)!, tag };
+		rows[i] = {
+			index: i,
+			text,
+			k,
+			tag,
+			before: i === 0 ? null : lines[i - 1].text,
+			after: i === lines.length - 1 ? null : lines[i + 1].text,
+		};
 	}
 	return rows;
+}
+
+/**
+ * Whether the line at `index` still sits where its row saw it: same text was
+ * already checked by the caller, the neighbours are the tie-breaker.
+ */
+export function hasSameNeighbours(row: AnchorRow, lines: Line[], index: number): boolean {
+	const before = index === 0 ? null : lines[index - 1].text;
+	const after = index === lines.length - 1 ? null : lines[index + 1].text;
+	return before === row.before && after === row.after;
 }
 
 /** A line that still carries a `tag│` prefix, i.e. a row copied instead of its content. */

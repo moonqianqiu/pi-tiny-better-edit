@@ -9,7 +9,7 @@
 
 import type { Line } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
-import { type AnchorRow, buildAnchorRows, normalizeAnchor, renderRow } from "./protocol.ts";
+import { type AnchorRow, buildAnchorRows, hasSameNeighbours, normalizeAnchor, renderRow } from "./protocol.ts";
 import type { FileSnapshot, SnapshotStore } from "./snapshot.ts";
 
 export interface ResolvedAnchor {
@@ -78,11 +78,24 @@ export function resolveAnchor(
 		return { index: matches[0], shifted: true, row };
 	}
 
-	// Identical lines exist; the occurrence index disambiguates while the group
-	// keeps its size.
-	if (matches.length === row.groupCount && row.k < matches.length) {
-		return { index: matches[row.k], shifted: matches[row.k] !== row.index, row };
+	// Identical lines exist. Their content cannot tell them apart, so the
+	// neighbours recorded when the row was served do: a group whose size happens
+	// to be unchanged may still have lost the very line the model meant, and
+	// picking by position then edits a different line without a word.
+	const survivors = matches.filter((index) => hasSameNeighbours(row, current, index));
+	if (survivors.length === 1) {
+		return { index: survivors[0], shifted: survivors[0] !== row.index, row };
+	}
+	// A group that is intact — every copy still has the neighbours it had — keeps
+	// the old rule: the k-th copy is the k-th copy.
+	if (survivors.length === matches.length && row.k < survivors.length) {
+		const pick = survivors[row.k];
+		return { index: pick, shifted: pick !== row.index, row };
 	}
 
-	refuse("E_AMBIG", `${tag} now matches ${matches.length} identical lines.`, current, matches, store, snapshot.abs);
+	const why =
+		survivors.length === 0
+			? "The line you saw is no longer one of them."
+			: "The lines around them changed too, so which one you saw is a guess.";
+	refuse("E_AMBIG", `${tag} now matches ${matches.length} identical lines. ${why}`, current, matches, store, snapshot.abs);
 }

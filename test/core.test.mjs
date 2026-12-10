@@ -22,7 +22,6 @@ test("identical lines get distinct anchors and distinct occurrence indexes", () 
 	assert.notEqual(rows[0].tag, rows[2].tag);
 	assert.equal(rows[0].k, 0);
 	assert.equal(rows[2].k, 1);
-	assert.equal(rows[0].groupCount, 2);
 });
 
 test("an anchor survives unrelated lines moving", () => {
@@ -95,4 +94,17 @@ test("overlapping ranges are refused", () => {
 			]),
 		/E_OVERLAP/,
 	);
+});
+
+test("a file with more lines than tags is refused instead of hanging", () => {
+	// 32,768 tags exist; the 32,769th line can never find a free one, and an
+	// unbounded salt search there spins forever without yielding to an abort.
+	const tooMany = Array.from({ length: 32_769 }, (_, i) => line(`line ${i}`));
+	assert.throws(() => buildAnchorRows(tooMany), (error) => error.code === "E_TOO_LARGE");
+});
+
+test("the last line that still fits gets an anchor", () => {
+	const rows = buildAnchorRows(Array.from({ length: 32_768 }, (_, i) => line(`line ${i}`)));
+	assert.equal(rows.length, 32_768);
+	assert.equal(new Set(rows.map((row) => row.tag)).size, 32_768);
 });
