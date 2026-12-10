@@ -33,7 +33,6 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test test/*.test.mjs",
     "check": "npm run typecheck && npm test",
-    "measure": "node scripts/measure-tokens.mjs",
     "audit": "node scripts/token-audit.mjs",
     "ab": "node scripts/ab.mjs",
     "e2e": "node scripts/e2e.mjs",

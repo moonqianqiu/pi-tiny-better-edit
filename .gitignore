@@ -1,4 +1,4 @@
-# Local pi distribution copied in for reference/testing (~130 MB, not source of this repo)
+# A local pi checkout, if anyone copies one in for ad-hoc testing (~130 MB; e2e uses the dev dependency instead)
 /pi/
 
 # Node

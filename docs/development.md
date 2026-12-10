@@ -23,7 +23,7 @@ LLM_API_KEY=...
 LLM_MODEL=...
 ```
 
-`scripts/stale.ts` is the A/B-only extension that fakes the concurrent edit; `scripts/token-audit.mjs` and `scripts/ab.mjs` are the measurement harnesses described in [bench.md](bench.md). `scripts/measure-tokens.mjs` is the older chars/4 estimate, kept only to show how wrong that estimator is.
+`scripts/stale.ts` is the A/B-only extension that fakes the concurrent edit; `scripts/token-audit.mjs` and `scripts/ab.mjs` are the measurement harnesses described in [bench.md](bench.md).
 
 ## Release
 
