@@ -5,6 +5,7 @@
 
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { applyEdits, type EditRange } from "./apply.ts";
 import {
@@ -29,7 +30,7 @@ import { indentDrift, renderDrift } from "./indent.ts";
 import { withFileLock } from "./lock.ts";
 import { COPIED_ROW_PATTERN } from "./protocol.ts";
 import { resolveAnchor } from "./resolve.ts";
-import { digestOf, type SnapshotStore } from "./snapshot.ts";
+import type { SnapshotStore } from "./snapshot.ts";
 
 interface EditItem {
 	from: string;
@@ -251,9 +252,6 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 							display,
 							lines: after,
 							served: diff.visible,
-							size: bytesToWrite.length,
-							dev: info.dev,
-							ino: info.ino,
 						});
 
 						const eolNote = eolShiftNote(beforeText, afterText);
@@ -304,6 +302,14 @@ function encodeFor(text: string, encoding: Encoding, display: string): Buffer {
 }
 
 /**
+ * Identifies the file content an edit produced, so an undo can refuse when
+ * something else has written the file since.
+ */
+function digestOf(text: string): string {
+	return createHash("sha1").update(text, "utf-8").digest("hex");
+}
+
+/**
  * Terminators are invisible to the model (`\r` is stripped from every row), so
  * an edit that moves a line from one ending to another has to say so.
  */
@@ -343,9 +349,6 @@ async function undoLast(
 		display,
 		lines,
 		served: lines.map((_, index) => index),
-		size: record.beforeBytes.length,
-		dev: info.dev,
-		ino: info.ino,
 	});
 	return {
 		content: [{ type: "text" as const, text: `undone ${display}` }],

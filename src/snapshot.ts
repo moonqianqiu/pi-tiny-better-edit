@@ -6,8 +6,7 @@
  * has to read again, which it must anyway because its context is gone too.
  */
 
-import { createHash } from "node:crypto";
-import { type Line, joinLines } from "./bytes.ts";
+import type { Line } from "./bytes.ts";
 import { type AnchorRow, buildAnchorRows } from "./protocol.ts";
 
 /** Upper bound on remembered rows; least-recently-read files are dropped. */
@@ -23,15 +22,7 @@ export interface FileSnapshot {
 	lines: Line[];
 	rows: AnchorRow[];
 	tags: Map<string, AnchorRow>;
-	digest: string;
-	size: number;
-	dev: number;
-	ino: number;
 	at: number;
-}
-
-export function digestOf(text: string): string {
-	return createHash("sha1").update(text, "utf-8").digest("hex");
 }
 
 export class SnapshotStore {
@@ -44,9 +35,6 @@ export class SnapshotStore {
 		lines: Line[];
 		/** Line indexes the model has just been shown; those rows become anchorable. */
 		served: readonly number[];
-		size: number;
-		dev: number;
-		ino: number;
 	}): FileSnapshot {
 		const rows = buildAnchorRows(input.lines);
 		const tags = new Map<string, AnchorRow>();
@@ -54,7 +42,6 @@ export class SnapshotStore {
 			const row = rows[index];
 			if (row) tags.set(row.tag, row);
 		}
-		const digest = digestOf(joinLines(input.lines));
 		// Anchors already served stay valid: a second window of the same content,
 		// or an edit that only touched other lines, must not revoke them. Their
 		// recorded index may go stale; resolve re-finds the line by its own text.
@@ -71,10 +58,6 @@ export class SnapshotStore {
 			lines: input.lines,
 			rows,
 			tags,
-			digest,
-			size: input.size,
-			dev: input.dev,
-			ino: input.ino,
 			at: ++this.tick,
 		};
 		this.files.set(entry.abs, entry);
@@ -111,7 +94,6 @@ export class SnapshotStore {
 			lines,
 			rows,
 			tags,
-			digest: digestOf(joinLines(lines)),
 			at: ++this.tick,
 		});
 	}

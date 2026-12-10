@@ -235,9 +235,6 @@ export function textToLines(text: string): string[] {
 interface FileStat {
 	size: number;
 	mode: number;
-	dev: number;
-	ino: number;
-	mtimeMs: number;
 }
 
 export async function statFile(abs: string): Promise<FileStat> {
@@ -253,9 +250,6 @@ export async function statFile(abs: string): Promise<FileStat> {
 	return {
 		size: info.size,
 		mode: info.mode,
-		dev: info.dev,
-		ino: info.ino,
-		mtimeMs: info.mtimeMs,
 	};
 }
 

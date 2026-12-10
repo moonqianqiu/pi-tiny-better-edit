@@ -145,10 +145,12 @@ edited src/cart.ts
 每次 `read` 把结果记入会话内快照：
 
 ```
-{ path, fileId(dev,ino), digest(全文件), lines: [{ lineNo, text, tag, k }], readAt }
+{ path, lines: [{ lineNo, text, tag, k }], readAt }
 ```
 
 快照是**授权来源**：只有被 read 过的行才可能被编辑。内存驻留，按 LRU 与锚点池上限（默认 400k 锚点）回收。
+
+快照**不记** `dev/ino` 与整文件 `digest`。写入永远由本次重读的字节构建，快照从不充当写入基底，所以"是不是同一个 inode"不改变任何结果；要判定的只有"这一行还是不是那段内容"，那是 §4.2 的逐行比对。身份比对能多给的只有一种结果：内容完全相同却仍报错——多一条失败路径，换不到正确性。整文件 digest 还会让每次 read 都白算一次 SHA-1。
 
 ### 4.2 编辑时的三段解析
 
@@ -175,7 +177,7 @@ edited src/cart.ts
 
 1. `withFileMutationQueue(absPath)` 排队（与 pi 内置 `edit`/`write` 共用队列，防相互覆盖）
 2. 写前 `access(R_OK | W_OK)` 预检，失败给出可读错误
-3. 重新读取并比对快照 digest 与目标区间字节；不一致 → 重跑 §4.2
+3. 重新读取整个文件：写入基底是这次重读的字节，不是快照，所以 §4.2 的逐行校验即可覆盖"读后被改"
 4. **先算 diff 再写**（内置工具的做法）：diff 计算失败不能发生在写成功之后
 5. 写临时文件 → `fsync` → `rename` 覆盖；保留权限位；解析符号链接只写目标实体
 6. 发布结果三态（吸收 criogaid）：
@@ -414,9 +416,9 @@ help.ts        完整手册（仅 help 调用时返回）
 
 ### 10.3 token 测量
 
-`scripts/measure-tokens.mjs` 只做 chars/4 的粗估，**不作为裁决**（§6.3 记录了它错在哪）。
-裁决用 `scripts/token-audit.mjs`：`tiktoken`（o200k）真分词 + 真跑两边的工具，
-量常驻定义、read 输出、edit 参数、edit 回执、陈旧恢复五段。
+裁决只有 `scripts/token-audit.mjs`：`tiktoken`（o200k）真分词 + 真跑两边的工具，
+量常驻定义、read 输出、edit 参数、edit 回执、陈旧恢复五段。chars/4 那套折算已被它证伪（§6.3），
+旧脚本随之删除——一个必须声明"别信我"的数字工具，留着只会被谁再引用一次。
 
 A/B 的边界写清楚：本脚本量的是**必然过线的字节**（工具输出 + 调用参数），
 不含模型散文，也不含"多久回读一次"的采样统计。后者见 10.4。

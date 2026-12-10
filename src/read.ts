@@ -140,9 +140,6 @@ export async function readFileAsRows(
 		display,
 		lines,
 		served: Array.from({ length: shown }, (_, i) => start + i),
-		size: info.size,
-		dev: info.dev,
-		ino: info.ino,
 	});
 
 	return { blocks: [{ type: "text", text: chunks.join("\n") }], lines: total };

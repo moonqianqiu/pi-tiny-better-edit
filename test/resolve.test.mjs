@@ -18,9 +18,6 @@ function snapshotOf(lines, served = lines.map((_, i) => i)) {
 			display: "a.ts",
 			lines,
 			served,
-			size: 0,
-			dev: 0,
-			ino: 0,
 		}),
 	};
 }
@@ -67,9 +64,6 @@ test("only served lines carry authorization", () => {
 		display: "c.ts",
 		lines: [line("a"), line("b"), line("c")],
 		served: [0],
-		size: 0,
-		dev: 0,
-		ino: 0,
 	});
 	assert.equal(snapshot.tags.size, 1);
 	assert.throws(
