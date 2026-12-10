@@ -2,6 +2,13 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.3.2 — 2026-12-10
+
+The package is unchanged. This release exists so the new publish path runs once in public, instead of first running during a release that matters.
+
+- When `npm publish` fails, the workflow now asks the registry whether the version exists — six checks over 30 seconds — rather than reading npm's error text. A re-tag that races an earlier run is no longer a red X on top of a release that did happen.
+- Also the reason the workflow changed at all: v0.3.0's first attempt reported success in 18 seconds and published nothing.
+
 ## 0.3.1 — 2026-12-10
 
 **Undo now restores bytes, not text.** The record kept the decoded text and re-encoded it on the way back, which is the same thing for UTF-8 and not the same thing at all once a file can be read as GBK: a file judged UTF-8 by mistake would be written back as UTF-8 again, so undo removed the edit and kept the corruption. It now stores the bytes it read and puts them back verbatim — one fewer place where the encoding has to be guessed a second time.

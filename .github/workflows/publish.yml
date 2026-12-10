@@ -69,4 +69,24 @@ jobs:
             echo "::error::unexpected HTTP ${code} from the registry; refusing to guess."
             exit 1
           fi
-          npm publish --provenance --access public
+
+          if npm publish --provenance --access public; then
+            exit 0
+          fi
+
+          # The registry said 404 a moment ago, so a failure here is either a real
+          # error or a concurrent run winning the race. Ask the registry again
+          # rather than reading npm's error text: if the version exists now, the
+          # release did happen, whoever did it, and a red X would be a lie. The
+          # retries are because the registry lags behind its own writes.
+          echo "publish failed; checking whether the version landed anyway"
+          for attempt in 1 2 3 4 5 6; do
+            sleep 5
+            code="$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/pi-tiny-better-edit/${version}")"
+            echo "check ${attempt}: ${code}"
+            if [ "${code}" = "200" ]; then
+              echo "::notice::pi-tiny-better-edit@${version} exists; the publish that failed is not needed."
+              exit 0
+            fi
+          done
+          exit 1
