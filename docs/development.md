@@ -2,6 +2,16 @@
 
 Maintainer notes. If you only want to use the plugin, the [README](../README.md) is the whole story.
 
+## Settling a behaviour question
+
+When a rule could go two ways — does a bare `\r` end a line, does `at: "after"` mean anything on an empty file, does a negative `limit` trim from the end — the answer is not whichever reading sounds tidiest. Look it up, in this order, and say in the commit which one you found:
+
+1. **The built-in tool.** `node_modules/@earendil-works/pi-coding-agent/dist/core/tools/` is what this plugin replaces: `read.js` (and `selectLinesFromBuffer`), `edit.js`, `edit-diff.js` (`normalizeToLF`). Diverging from it needs a reason, and the reason is usually cost — it can hand the model a `\r`, we cannot.
+2. **The other anchor plugins.** [plugins.md](plugins.md) records what they chose, including the ones that rejected something we kept (`eol: AUTO|LF|CRLF|CR`) and the ones that refuse more than we do (no embedded CR/LF in a new line).
+3. **Then decide, and write down what would reverse it** — [decisions.md](decisions.md) for a choice with a live alternative, [design.md](design.md) (§4.5 and the limits table) for a fact about files.
+
+Guessing tends to produce a third behaviour nobody else has, which is worse than following either camp. `read` kept a bare `\r` inside the line for a while; the built-in `edit` treats it as an ending, `edit-pro` documents lone-CR endings as real lines, and copying one of our rows back turned one line into two.
+
 ## Scripts
 
 ```sh
