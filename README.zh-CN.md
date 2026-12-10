@@ -103,7 +103,7 @@ edited src/cart.ts (-1 +1)
 | `read`，173 行文件 | 2,277 | 1,702 |
 | `edit` 参数，单行 | 46 | 54 |
 
-锚点让每读一行多花 3.3 token；回本点是每三次编辑回读一次。需要多次调用、或者文件在读后被改动的场景，明显更省：五个任务、每个五次，真模型实测中位数 **41,614 → 32,275**。方法、逐任务表和保留意见见 [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md)，用 `npm run audit` 和 `npm run ab` 可复现。
+锚点让每读一行多花 3.3 token。五个任务、每个五次、两个模型：小模型 **41,614 → 32,275**，`deepseek-flash` 上 **42,331 → 32,292**。但这个数字的诚实形态是：**普通编辑上两者基本打平**（四个任务合计 −4.7%），89% 的节省来自同一格——「目标行在读到动手之间被改掉」。内置只能回 `Could not find the exact text...`，模型于是猜偏移、失败、重读，每一轮都重发整段对话，即便是强模型也要 5.6 次调用；锚点拒绝里带着当前那一行，一次重试就够。方法、完整表格与保留意见见 [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md)，用 `npm run audit` 和 `npm run ab` 可复现。
 
 ## 缩进漂移
 

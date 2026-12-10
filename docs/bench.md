@@ -58,10 +58,30 @@ Retry with the fresh anchor printed below; no re-read is needed.
  pd7│  const fee = 4;
 ```
 
+### A second model, to test the obvious objection
+
+The objection is fair: a small model is bad at reproducing old text, so it flatters an anchor tool. The same suite was therefore re-run against **`deepseek-flash`**, a stronger model, five runs per cell, same tasks (`npm run ab --runs 5`, `LLM_MODEL=deepseek-flash`). Means, as the script prints them:
+
+| task | built-in | this plugin | |
+|---|---:|---:|---|
+| one line, 22-line file | **4,331** (1.8 calls, 4/5) | 5,102 (2.0, 5/5) | +771 |
+| one line, 96-line file | 8,483 (3.0) | **6,645** (2.0) | **−1,838** |
+| rename a symbol across the file | 6,372 (2.4) | **5,935** (2.0) | **−437** |
+| delete one line | **4,692** (2.0) | 5,076 (2.0) | +384 |
+| **target line changed after the read** | 18,453 (5.6, 5/5) | **9,534** (3.0, 5/5) | **−8,919** |
+| total | 42,331 | **32,292** | **−10,039 (−24%)** |
+
+Two things changed, and both matter:
+
+1. **The strong model no longer fails the stale case.** It passed 5/5 — by spending 5.6 calls per run instead of 3.0. So the built-in's loss here is not correctness any more, it is *cost*: it has to guess, fail, re-read, and retry, and each of those turns re-sends the whole conversation. The anchor's advantage survives, it just changes character.
+2. **Outside the stale case the two are a wash.** 23,878 against 22,758 tokens (−4.7%) across the four ordinary edits; the plugin loses on two single-line edits and wins on the 96-line and rename cases, mostly by needing one fewer call. All the headline saving (−8,919 of −10,039, or 89%) comes from the recovery cell.
+
+That is the honest framing of this tool: **it is roughly the built-in at the same price on ordinary edits, and it is much cheaper when something has already gone wrong.** If your model never misses, you are paying a few hundred tokens per edit for insurance.
+
 ### Caveats, stated plainly
 
-- n=5 per cell, one small model (`sensenova-6.8-flash-lite` behind a local gateway), 22- and 96-line files. A stronger model with better old-text reproduction will narrow every gap.
-- The per-run spread is wide in the last row (built-in 12,657–85,210; plugin 9,212–10,195), so the totals above are medians, not means.
+- n=5 per cell, two models (`sensenova-6.8-flash-lite` and `deepseek-flash`, both behind a local gateway), 22- and 96-line files. The sensenova table above is medians; the deepseek table is means, because that is what `scripts/ab.mjs` prints.
+- The per-run spread is wide in the last row (sensenova built-in 12,657–85,210; plugin 9,212–10,195), so treat single runs as noise.
 - One task was thrown out during development and re-cut: the prompt said "make the clamp 200 instead of 100", and the file contained two `100`s. The model picked the wrong one once in 34 runs and the assertion called it a failure even though the tool did what it was told. That is a test-design defect, not a tool result — the task now names the line (`if (scaled > 100)`) and prints the first before/after difference on failure.
 
 ## 3. Reproducing
