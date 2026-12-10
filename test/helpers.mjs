@@ -34,13 +34,22 @@ export async function workspace(initial, prefix = "tiny-edit-", name = "a.ts") {
 		edit: (params) => call(edit, params),
 		text: () => readFile(file, "utf-8"),
 		bytes: () => readFile(file),
-		cleanup: () => rm(dir, { recursive: true, force: true }),
+		cleanup: () => removeDir(dir),
 	};
 }
 
 /** Every model-facing string a tool returned, joined. */
 export function plain(result) {
 	return result.content.map((block) => block.text ?? "").join("\n");
+}
+
+/**
+ * Windows can report ENOTEMPTY for a directory it has already emptied: a
+ * scanner or an indexer still holds the handle for a moment. Retrying is what
+ * `rm` expects here, and it keeps a passing test from going red on timing.
+ */
+export function removeDir(dir) {
+	return rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 }
 
 /**

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
+import { removeDir } from "./helpers.mjs";
 
 const jiti = createJiti(import.meta.url);
 const { withFileLock, acquireFileLock, lockPathFor } = await jiti.import("../src/lock.ts");
@@ -43,7 +44,7 @@ test("a held lock keeps a second caller out until it is released", async () => {
 	releaseFirst();
 	await Promise.all([first, second]);
 	assert.deepEqual(order, ["first in", "first out", "second in"]);
-	await rm(dir, { recursive: true, force: true });
+	await removeDir(dir);
 });
 
 test("waiting for a busy lock gives up and writes nothing", async () => {
@@ -58,7 +59,7 @@ test("waiting for a busy lock gives up and writes nothing", async () => {
 		await release();
 	}
 	assert.equal(await readFile(file, "utf-8"), "0");
-	await rm(dir, { recursive: true, force: true });
+	await removeDir(dir);
 });
 
 test("a lock left behind by a dead process is stolen", async () => {
@@ -72,7 +73,7 @@ test("a lock left behind by a dead process is stolen", async () => {
 
 	await withFileLock(file, async () => writeFile(file, "stolen"), { staleMs: 1_000 });
 	assert.equal(await readFile(file, "utf-8"), "stolen");
-	await rm(dir, { recursive: true, force: true });
+	await removeDir(dir);
 });
 
 test("two processes counting through the lock lose no update", async () => {
@@ -111,6 +112,6 @@ for (let i = 0; i < Number(rounds); i++) {
 		assert.equal(await readFile(file, "utf-8"), "24");
 	} finally {
 		await rm(child, { force: true });
-		await rm(dir, { recursive: true, force: true });
+		await removeDir(dir);
 	}
 });
