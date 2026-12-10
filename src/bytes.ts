@@ -24,6 +24,12 @@ export interface Decoded {
 	invalidUtf8: boolean;
 	/** How the bytes were read, and therefore how an edit has to write them. */
 	encoding: Encoding;
+	/**
+	 * Set when the bytes decode as GBK but do not re-encode to the same bytes.
+	 * One character has two legal byte pairs (U+3000), so this names the actual
+	 * reason instead of claiming the file is neither UTF-8 nor GBK.
+	 */
+	gbkNote?: "round-trip";
 }
 
 export type Encoding = "utf-8" | "gbk";
@@ -63,10 +69,18 @@ export function decodeBytes(buffer: Buffer): Decoded {
 	}
 	const text = decodeUtf8(body);
 	if (!text.invalid) return { lines: splitLines(text.text), bom, invalidUtf8: false, encoding: "utf-8" };
-	const gbk = decodeGbk(body);
-	if (gbk !== undefined) return { lines: splitLines(gbk), bom, invalidUtf8: false, encoding: "gbk" };
-	return { lines: splitLines(text.text), bom, invalidUtf8: true, encoding: "utf-8" };
+	const gbk = probeGbk(body);
+	if ("text" in gbk) return { lines: splitLines(gbk.text), bom, invalidUtf8: false, encoding: "gbk" };
+	return {
+		lines: splitLines(text.text),
+		bom,
+		invalidUtf8: true,
+		encoding: "utf-8",
+		gbkNote: gbk.failure === "round-trip" ? "round-trip" : undefined,
+	};
 }
+
+export type GbkProbe = { text: string } | { failure: "decode" | "round-trip" };
 
 /**
  * GBK is only accepted when the bytes survive a round trip unchanged: decode,
@@ -74,17 +88,17 @@ export function decodeBytes(buffer: Buffer): Decoded {
  * wrong guess would be written back as corruption, and the file would look
  * fine until someone opened it in another editor.
  */
-export function decodeGbk(body: Buffer): string | undefined {
+export function probeGbk(body: Buffer): GbkProbe {
 	let text: string;
 	try {
 		text = new TextDecoder("gbk", { fatal: true }).decode(body);
 	} catch {
-		return undefined;
+		return { failure: "decode" };
 	}
 	try {
-		return encodeGbk(text).equals(body) ? text : undefined;
+		return encodeGbk(text).equals(body) ? { text } : { failure: "round-trip" };
 	} catch {
-		return undefined;
+		return { failure: "round-trip" };
 	}
 }
 

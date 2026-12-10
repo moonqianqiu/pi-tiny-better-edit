@@ -34,7 +34,11 @@ interface EditParams {
 }
 
 export interface UndoRecord {
-	before: string;
+	/** The bytes exactly as they were before the edit. Undo puts these back
+	 *  verbatim: re-encoding remembered text would make undo depend on the
+	 *  encoding being read the same way a second time, and on a wrong guess that
+	 *  would write the corruption back instead of removing it. */
+	beforeBytes: Buffer;
 	/** Digest of the file right after that edit. */
 	afterDigest: string;
 }
@@ -147,9 +151,21 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 
 						const decodedBefore = decodeBytes(buffer);
 						if (decodedBefore.invalidUtf8) {
-							throw new ToolError("E_ENCODING", `${display} is neither UTF-8 nor GBK; an edit would corrupt it.`, {
-								next: "Convert it to UTF-8 first (for example `iconv -f GB18030 -t UTF-8`), then retry.",
-							});
+							// Two different failures, two different sentences: "it is GBK but
+							// one byte pair is non-canonical" is not the same news as "this is
+							// not text we can write".
+							const odd = decodedBefore.gbkNote === "round-trip";
+							throw new ToolError(
+								"E_ENCODING",
+								odd
+									? `${display} decodes as GBK but would not encode back to the same bytes, so an edit could alter it.`
+									: `${display} is neither UTF-8 nor GBK; an edit would corrupt it.`,
+								{
+									next: odd
+										? "It likely holds a non-canonical U+3000; convert it to UTF-8 first, then retry."
+										: "Convert it to UTF-8 first (for example `iconv -f GB18030 -t UTF-8`), then retry.",
+								},
+							);
 						}
 						const before = decodedBefore.lines;
 						const bom = decodedBefore.bom;
@@ -220,7 +236,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 							});
 						}
 
-						undoRecords.set(abs, { before: bom + beforeText, afterDigest: digestOf(afterText) });
+						undoRecords.set(abs, { beforeBytes: buffer, afterDigest: digestOf(afterText) });
 
 						snapshots.put({
 							abs,
@@ -310,16 +326,16 @@ async function undoLast(
 			next: "Read the file and make the opposite edit instead.",
 		});
 	}
-	await writeFileAtomic(abs, encodeFor(record.before, current.encoding, display), info.mode);
+	await writeFileAtomic(abs, record.beforeBytes, info.mode);
 	undoRecords.delete(abs);
-	const restored: Line[] = decodeBytes(Buffer.from(record.before, "utf-8")).lines;
+	const restored: Line[] = decodeBytes(record.beforeBytes).lines;
 	const lines = withVirtualEmptyLine(restored);
 	snapshots.put({
 		abs,
 		display,
 		lines,
 		served: lines.map((_, index) => index),
-		size: Buffer.byteLength(record.before, "utf-8"),
+		size: record.beforeBytes.length,
 		dev: info.dev,
 		ino: info.ino,
 	});

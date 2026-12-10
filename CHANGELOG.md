@@ -2,6 +2,12 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.3.1 — 2026-12-10
+
+**Undo now restores bytes, not text.** The record kept the decoded text and re-encoded it on the way back, which is the same thing for UTF-8 and not the same thing at all once a file can be read as GBK: a file judged UTF-8 by mistake would be written back as UTF-8 again, so undo removed the edit and kept the corruption. It now stores the bytes it read and puts them back verbatim — one fewer place where the encoding has to be guessed a second time.
+
+Also makes one refusal tell the truth. A GBK file holding `A3 A0` — the second byte pair for U+3000, which no current encoder emits — decodes but does not round-trip, and used to be reported as "neither UTF-8 nor GBK". That reads as "this tool cannot handle GBK". It now says the file decodes as GBK but would not encode back to the same bytes, and names the likely cause.
+
 ## 0.3.0 — 2026-12-10
 
 **GBK.** Until now a GBK file was readable only as replacement characters and refused for edit, which in practice means "this file does not work here". On Windows that is not an edge case.

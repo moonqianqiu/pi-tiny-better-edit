@@ -108,3 +108,43 @@ test("undo puts the original GBK bytes back", async () => {
 		await ws.cleanup();
 	}
 });
+
+test("undo restores bytes verbatim, not text re-encoded", async () => {
+	// CRLF plus GBK: every part of the write path — terminator, encoding, BOM
+	// handling — has to be reproduced from the stored bytes rather than inferred
+	// a second time.
+	const original = Buffer.concat([OLD, Buffer.from([0x0d, 0x0a]), HELLO, Buffer.from([0x0d, 0x0a])]);
+	const ws = await workspace(original);
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.txt" }));
+		await ws.edit({ path: "a.txt", edits: [{ from: anchorOf(rows[0]), text: "新值" }] });
+		assert.notDeepEqual([...(await ws.bytes())], [...original], "the edit did land");
+		await ws.edit({ path: "a.txt", undo: true });
+		assert.deepEqual([...(await ws.bytes())], [...original], "undo restored the exact bytes");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a GBK file with the non-canonical space pair is named as such, not as 'not text'", async () => {
+	// A3 A0 is the other byte pair for U+3000; it decodes fine and re-encodes to
+	// A1 A1, so it cannot round-trip. The refusal should say that, because a user
+	// told "neither UTF-8 nor GBK" would conclude the tool cannot read GBK at all.
+	const ws = await workspace(Buffer.from([0xa3, 0xa0, 0x41, 0x0a]));
+	try {
+		// Read first: an anchor that was never served fails earlier, with E_UNKNOWN,
+		// and would hide the encoding check this test is about.
+		const row = rowsOf(await ws.read({ path: "a.txt" }))[0];
+		await assert.rejects(
+			() => ws.edit({ path: "a.txt", edits: [{ from: anchorOf(row), text: "x" }] }),
+			(error) => {
+				assert.equal(error.code, "E_ENCODING");
+				assert.match(error.message, /GBK/);
+				assert.doesNotMatch(error.message, /neither UTF-8 nor GBK/);
+				return true;
+			},
+		);
+	} finally {
+		await ws.cleanup();
+	}
+});
