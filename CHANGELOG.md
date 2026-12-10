@@ -2,6 +2,17 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.3.4 — 2026-12-10
+
+**Two ways the tool could have hurt you, both gone.** A file over 32,768 lines made `read` hang forever: anchors are 3 base32 characters, so the space is finite, and the salt search that looks for a free one had no exit — a synchronous loop, so `abort` never got a turn. It now refuses at the door with `E_TOO_LARGE`, and says the limit is about lines rather than bytes. The second was quieter: when a group of identical lines changed shape on disk, a rebuild could hand an old anchor to different content, and the edit landed on a line the model never saw. A rebuild now pins each old tag to the line it named, so a tag can only be reused for the same line; anything else salts to a fresh one.
+
+- Images are fitted to the model instead of arriving at whatever size they were: `convertToPng` for formats no provider takes inline, `resizeImage` against `ctx.model.inputLimits.images.resize`, and a dimension note when the picture was scaled. A 3000×1200 PNG now reaches the model as a 2000×800 JPEG with `multiply coordinates by 1.50` beside it. All three are package-root exports — the earlier note claiming they were internal was wrong, and the audit table has been corrected rather than left to drift.
+- One anchor build per content instead of two or three: `read` builds once and hands the rows to the snapshot, `edit` renders its diff from the same rows it stores, and a refusal reuses the rows it just adopted. 30,000 lines: read 109 ms, edit 402 ms.
+- The benchmark input is frozen (`scripts/fixtures/bench.ts`) so the numbers can no longer move when the source does; all tables re-baselined against it.
+- Snapshots stopped carrying `digest` / `size` / `dev` / `ino`, which nothing read: the bytes an edit writes are always the bytes it just re-read, so identity could only add a failure path.
+- The audit table now says what the code does. Six rows had recorded intent as fact — no `outputSchema`, no image resizing, no `truncateHead`, no bash hint, a "1.35M lines" limit that was really 32,768, and an `access()` pre-check that did not exist.
+- Tests: 64 → 80. The new ones pin the two fixes, the image path (small, oversized, transcoded, and a model that cannot see images), and the diff's exact shape — markers, which rows carry an anchor, where truncation stops at 200 rows, and that the counts describe the whole change rather than the part that fit.
+
 ## 0.3.3 — 2026-12-10
 
 **No ceiling on the pi version.** `>=1.8.0 <2.0.0` was meant as care, but pi went 1.8.0 → 1.9.0 → (soon) 2.0 in days, and a ceiling turns "might be broken" into "cannot be installed" — for users who update pi quickly, that is the worse failure. The range is now `>=1.8.0`. Compatibility is checked where it can be observed, not asserted at install time.
