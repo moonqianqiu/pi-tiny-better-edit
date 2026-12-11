@@ -7,7 +7,7 @@ export function renderHelp(): string {
 
 ## read
 
-    read({ path, offset?, limit?, help? })
+    read({ path, offset?, limit?, anchors?, help? })
 
 Returns \`<path> · <n> lines\` then one row per line:
 
@@ -19,6 +19,7 @@ Returns \`<path> · <n> lines\` then one row per line:
 - Default cap: 2000 lines or 50KB, whichever comes first, with a continuation hint.
 - A single line over 50KB is shown as a placeholder that keeps its anchor, so it can still be replaced.
 - Empty files return one row with an empty body; edit that anchor to write content.
+- \`anchors: false\` returns plain lines with no tags, about a third fewer tokens. Those rows cannot be edited: read the lines you want again without the flag, then edit those.
 - Images come back as attachments. Binary files (NUL byte), directories, and UTF-16/32 are refused.
 - \`help: true\` returns this text.
 

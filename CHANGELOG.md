@@ -2,6 +2,16 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.3.7 — 2026-12-11
+
+**A read can now decline its anchors.** `read({anchors: false})` returns plain lines — the built-in's shape — for the reads where nothing will be edited: understanding a project, checking what a file does, skimming before a decision. The rows it prints carry no tag and are not served, so they cannot be edited; when an edit does follow, the model re-reads the window it wants (a few lines, roughly 40 tokens) and edits that. The flag costs 17 tokens of resident prompt (506 against 489), and it removes the per-row tax that used to be unconditional: 2,336 → 1,774 on the 173-line fixture, ten tokens over the built-in.
+
+- **Authorization follows what can be named.** A plain read still updates the snapshot — it is the model's picture of the file, and a later `E_STALE` window must agree with it — but `served` is empty, so nothing printed that way is editable by construction. The tests pin both halves: a tag invented after a plain read is `E_UNKNOWN`, and anchors printed before one stay valid.
+- **`E_UNKNOWN` gained a `next`.** "Read the file again (anchors are on by default) and use a tag from its rows." The plain read created a new way to reach this error, and the fix is one line, not a new error code.
+- **A plain read of an empty file prints the header only.** The single placeholder row exists to carry an anchor, and a plain read mints none, so it would be a blank line with no purpose. The continuation hint is suppressed with it.
+- **Docs stop claiming the tax is unavoidable.** [bench.md](docs/bench.md) prices the escape hatch next to the prefix shapes; [design.md](docs/design.md) §4.1 says what a plain read authorizes and §6 what the flag costs; both READMEs gain "When this is the wrong tool" — one small edit, reading with almost no edits, a file you will never touch. `docs/decisions.md` records the choice and what would reverse it (a sampling where plain reads are followed by failed edits, or a quarter with no use at all); `docs/risks.md` watches for it.
+- **`npm run audit` prints the plain read** next to the anchored one, so the pair cannot drift apart in the docs.
+
 ## 0.3.6 — 2026-12-10
 
 **A re-read could hand an anchor you were holding to a different line.** `read` built its rows with `buildAnchorRows` directly — the one place in the plugin that did not pin the previous generation; the store's `rowsFor` does, since 0.3.4. Two lines that hash to the same 3-character tag are enough (a birthday collision in a 32,768-tag space): with one of them alone in the file it owns the tag, and re-reading after the other was inserted above it gave that tag to the newcomer. The anchor kept working and edited the wrong line. The regression pins a real pair — `line 18` and `line 141` both hash to `qez` — asserts they still collide, then fails on the old code at "the line the model holds keeps its tag".

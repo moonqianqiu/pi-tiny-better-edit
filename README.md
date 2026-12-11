@@ -6,7 +6,7 @@
 
 `read` and `edit` for [pi](https://pi.dev), replaced by an anchor protocol: the model addresses a line by a 3-character hash instead of reproducing its old text, and every refusal comes back with the rows needed to retry.
 
-Both tools cost **489 tokens** of always-on prompt, against 454 for the built-in pair.
+Both tools cost **506 tokens** of always-on prompt, against 454 for the built-in pair; 17 of those buy `read({anchors: false})`, which turns the read-side tax off when nothing will be edited.
 
 ```
 y5r│        return 1;
@@ -100,11 +100,20 @@ Real tokenizer, real tool executions — not character estimates:
 
 | | this plugin | built-in |
 |---|---:|---:|
-| resident prompt (read + edit) | **489** | 454 |
+| resident prompt (read + edit) | **506** | 454 |
 | `read`, 173-line file | 2,336 | 1,764 |
+| `read`, 173-line file, `anchors: false` | 1,774 | 1,764 |
 | `edit` args, one line | 47 | 71 |
 
-Anchors cost +3.3 tokens per line read. Five tasks, five runs each, two models: **41,614 → 32,275** on a small model, **42,331 → 32,292** on `deepseek-flash`. But the honest shape of that number: on ordinary edits the two pairs cost about the same (−4.7% across four tasks), and 89% of the saving comes from one cell — "the target line changed after the read". The built-in answers that with `Could not find the exact text...`, so the model guesses, fails, re-reads, and pays for its whole conversation again, 5.6 calls per run even on a strong model; an anchor refusal carries the current row, so it takes a retry. Method, tables and caveats: [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md). Reproduce with `npm run audit` and `npm run ab`.
+Anchors cost +3.3 tokens per line read — unless you decline: `read({anchors: false})` returns the built-in's plain shape, and the rows it prints just have to be read again with anchors before they can be edited. Five tasks, five runs each, two models: **41,614 → 32,275** on a small model, **42,331 → 32,292** on `deepseek-flash`. But the honest shape of that number: on ordinary edits the two pairs cost about the same (−4.7% across four tasks), and 89% of the saving comes from one cell — "the target line changed after the read". The built-in answers that with `Could not find the exact text...`, so the model guesses, fails, re-reads, and pays for its whole conversation again, 5.6 calls per run even on a strong model; an anchor refusal carries the current row, so it takes a retry. Method, tables and caveats: [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md). Reproduce with `npm run audit` and `npm run ab`.
+
+## When this is the wrong tool
+
+- **One small edit, then done.** The rows a read prints stay in context and are re-sent every later turn. Open a file, change one line, stop — the built-in is a few hundred tokens cheaper (≈4,750 vs ≈5,070 on a 22-line file).
+- **Reading a lot, editing almost nothing.** Use `anchors: false` and pay the built-in's price. Understanding a project, checking what a file does, skimming before a decision: nothing there needs an address.
+- **A file you will never edit.** Same flag; the protocol has nothing to offer.
+
+The rule of thumb the suite supports: this plugin wins when a read is followed by two or more edits. Below that you are buying addresses nobody spends.
 
 ## Indentation drift
 

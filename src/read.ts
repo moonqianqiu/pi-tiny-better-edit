@@ -84,6 +84,7 @@ async function readFileAsRows(
 	rawPath: string,
 	offset: number | string | undefined,
 	limit: number | undefined,
+	anchors: boolean,
 	ctx: ReadContext,
 	snapshots: SnapshotStore,
 ): Promise<ReadOutcome> {
@@ -126,7 +127,11 @@ async function readFileAsRows(
 		// A pasted row is "tag│content"; only the tag part is the anchor.
 		const anchor = normalizeAnchor(offset.split(SEP)[0]);
 		const row = rows.find((candidate) => candidate.tag === anchor);
-		if (!row) throw new ToolError("E_UNKNOWN", `${anchor} is not an anchor of ${display}.`);
+		if (!row) {
+			throw new ToolError("E_UNKNOWN", `${anchor} is not an anchor of ${display}.`, {
+				next: "Read the file again (anchors are on by default) and use a tag from its rows.",
+			});
+		}
 		start = row.index;
 	} else if (typeof offset === "number" && Number.isFinite(offset)) {
 		start = Math.max(0, Math.floor(offset) - 1);
@@ -170,9 +175,18 @@ async function readFileAsRows(
 	let bytes = 0;
 	let shown = 0;
 	let cutBy: "lines" | "bytes" | undefined;
-	for (let i = start; i < end; i++) {
+	// `anchors: false` is the built-in's shape: content and nothing else. It exists
+	// for the read where nothing will be edited — understanding a project, checking
+	// what a file does — because a third of an anchored read is an address the model
+	// never uses. The rows it prints are not served, so they cannot be edited; the
+	// model re-reads the lines it wants with anchors (the default) when it does.
+	//
+	// An empty file has nothing to print this way: its single row exists to carry an
+	// anchor, and there is none.
+	const showRows = anchors || !empty;
+	for (let i = start; i < end && showRows; i++) {
 		const line = lines[i];
-		const rendered = renderRow(rows[i], clipLine(line.text));
+		const rendered = anchors ? renderRow(rows[i], clipLine(line.text)) : clipLine(line.text);
 		const cost = Buffer.byteLength(rendered, "utf-8") + 1;
 		if (shown >= MAX_LINES) {
 			cutBy = "lines";
@@ -196,11 +210,13 @@ async function readFileAsRows(
 	// GBK read and saves a ~2,000-token turn the first time it is right.
 	const flags = `${decoded.bom ? " · BOM" : ""}${
 		decoded.invalidUtf8 ? " · not UTF-8" : decoded.encoding === "gbk" ? " · GBK, no emoji" : ""
-	}`;
+	}${anchors ? "" : " · no anchors"}`;
 	const header = `${display} · ${empty ? "empty" : range}${flags}`;
 
 	const chunks: string[] = [header, ...served];
-	if (start + shown < total) {
+	// `empty` is excluded because a plain read of an empty file prints no rows at
+	// all — there is no page 1-0 to report.
+	if (!empty && start + shown < total) {
 		const reason = cutBy === "bytes" ? ` (${Math.round(MAX_PAGE_BYTES / 1024)}KB limit)` : "";
 		chunks.push(
 			"",
@@ -213,7 +229,9 @@ async function readFileAsRows(
 		display,
 		lines,
 		rows,
-		served: Array.from({ length: shown }, (_, i) => start + i),
+		// A plain read serves nothing: printed rows without a tag are not addresses,
+		// and authorization has to follow what the model can actually name.
+		served: anchors ? Array.from({ length: shown }, (_, i) => start + i) : [],
 	});
 
 	return { blocks: [{ type: "text", text: chunks.join("\n") }], lines: total };
@@ -230,7 +248,7 @@ export function createReadTool(snapshots: SnapshotStore) {
 		constrainedSampling: { type: "json_schema" as const, strict: "prefer" as const },
 		async execute(
 			_toolCallId: string,
-			params: { path: string; offset?: number | string; limit?: number; help?: boolean },
+			params: { path: string; offset?: number | string; limit?: number; anchors?: boolean; help?: boolean },
 			_signal: AbortSignal | undefined,
 			_onUpdate: unknown,
 			ctx: ExtensionContext,
@@ -238,7 +256,14 @@ export function createReadTool(snapshots: SnapshotStore) {
 			if (params.help) {
 				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
 			}
-			const outcome = await readFileAsRows(params.path, params.offset, params.limit, ctx, snapshots);
+			const outcome = await readFileAsRows(
+				params.path,
+				params.offset,
+				params.limit,
+				params.anchors !== false,
+				ctx,
+				snapshots,
+			);
 			const unsupported = outcome.imageUnsupportedByModel;
 			return {
 				content: outcome.blocks,

@@ -48,7 +48,9 @@ export function resolveAnchor(snapshot: FileSnapshot, current: Line[], rawTag: s
 		if (foreign) {
 			throw new ToolError("E_FOREIGN", `${tag} belongs to ${foreign.display}, not ${snapshot.display}.`);
 		}
-		throw new ToolError("E_UNKNOWN", `${tag} was never served for ${snapshot.display}.`);
+		throw new ToolError("E_UNKNOWN", `${tag} was never served for ${snapshot.display}.`, {
+			next: "Read the file again (anchors are on by default) and use a tag from its rows.",
+		});
 	}
 
 	const atIndex = current[row.index];

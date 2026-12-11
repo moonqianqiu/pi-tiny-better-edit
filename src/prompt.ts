@@ -46,6 +46,9 @@ export const readSchema = Type.Object({
 		Type.Union([Type.Number(), Type.String()], { description: "1-based line number or an anchor" }),
 	),
 	limit: Type.Optional(Type.Number({ description: "Max lines to return" })),
+	anchors: Type.Optional(
+		Type.Boolean({ description: "Plain lines without anchors; not editable" }),
+	),
 	help: Type.Optional(Type.Boolean({ description: "Return the full manual" })),
 });
 

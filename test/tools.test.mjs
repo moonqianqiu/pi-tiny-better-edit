@@ -52,6 +52,72 @@ test("a second read window keeps the anchors from the first", async () => {
 	}
 });
 
+test("a plain read prints no anchors and hands out nothing to edit", async () => {
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		const read = await ws.read({ path: "a.ts", anchors: false });
+		const text = read.content[0].text;
+		assert.match(text, /^a\.ts · 3 lines · no anchors\none\ntwo\nthree$/);
+		assert.equal(rowsOf(read).length, 0);
+
+		// Nothing was served, so any tag is unknown — even one the file has never had.
+		await assert.rejects(
+			ws.edit({ path: "a.ts", edits: [{ from: "zzz", text: "x" }] }),
+			(err) => err.code === "E_UNKNOWN" && /anchors are on by default/.test(err.message),
+		);
+		assert.equal(await ws.text(), "one\ntwo\nthree\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a plain read does not revoke anchors it printed earlier", async () => {
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		const first = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
+		await ws.read({ path: "a.ts", anchors: false });
+		await ws.edit({ path: "a.ts", edits: [{ from: first, text: "ONE" }] });
+		assert.equal(await ws.text(), "ONE\ntwo\nthree\n");
+
+		// And the plain read still updated the snapshot: the line it printed as
+		// `two` is now at row 1, so a windowed anchored read can edit it.
+		const again = anchorOf(rowsOf(await ws.read({ path: "a.ts", offset: 2, limit: 1 }))[0]);
+		await ws.edit({ path: "a.ts", edits: [{ from: again, text: "TWO" }] });
+		assert.equal(await ws.text(), "ONE\nTWO\nthree\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a plain read of an empty file prints the header and nothing else", async () => {
+	const ws = await workspace("");
+	try {
+		const read = await ws.read({ path: "a.ts", anchors: false });
+		assert.equal(read.content[0].text, "a.ts · empty · no anchors");
+
+		// The anchored read is still the way in: it serves the row to insert at.
+		const row = rowsOf(await ws.read({ path: "a.ts" }))[0];
+		await ws.edit({ path: "a.ts", edits: [{ from: row.slice(0, 3), text: "hi" }] });
+		assert.equal(await ws.text(), "hi");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a plain read pages like an anchored one", async () => {
+	const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
+	const ws = await workspace(`${lines.join("\n")}\n`);
+	try {
+		const read = await ws.read({ path: "a.ts", offset: 5, limit: 3, anchors: false });
+		assert.equal(
+			read.content[0].text,
+			"a.ts · lines 5-7 of 12 · no anchors\nline 5\nline 6\nline 7\n\n[Showing lines 5-7 of 12. Use offset=8 to continue.]",
+		);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("read then edit by anchor, then chain without re-reading", async () => {
 	const ws = await workspace("const a = 1;\nconst b = 2;\n");
 	try {

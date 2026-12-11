@@ -117,11 +117,14 @@ const textOf = (result) => (result?.content ?? []).map((block) => block.text ?? 
 // ----------------------------------------------------------------- read cost
 const fileA = await fresh("a.ts");
 const ourRows = await call(ourRead, { path: fileA });
+const ourPlain = await call(ourRead, { path: fileA, anchors: false });
 const builtinRows = await call(builtin.read.definition, { path: fileA });
 const ourReadTokens = count(textOf(ourRows));
+const ourPlainTokens = count(textOf(ourPlain));
 const builtinReadTokens = count(textOf(builtinRows));
 console.log(`## read: ${source.length}-line file\n`);
 console.log(`ours ${ourReadTokens} tok, built-in ${builtinReadTokens} tok, delta +${ourReadTokens - builtinReadTokens} (+${((ourReadTokens - builtinReadTokens) / source.length).toFixed(2)}/row)\n`);
+console.log(`ours, anchors:false ${ourPlainTokens} tok, delta ${ourPlainTokens - builtinReadTokens}\n`);
 console.log("built-in read head:");
 console.log(builtinRows.content[0].text.split("\n").slice(0, 3).join("\n"));
 console.log("ours head:");
