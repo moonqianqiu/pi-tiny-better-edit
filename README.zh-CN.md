@@ -133,6 +133,18 @@ edited src/cart.ts (-1 +1)
 
 不做 MVCC / SQLite 状态，不做 formatter 漂移自动 rebase，不自动重读，不接管 `grep`/`write`，不做 copy/move/outline 工具，不做换行符配置，不自动修缩进。锚点只活在进程内存里：重启就要重读，反正上下文也已经丢了。
 
+## 什么时候该换别家
+
+本插件刻意停在两个工具、零状态。需要更多能力时，诚实的答案是换插件，而不是在这里打补丁：
+
+- **outline、自动重读、持久 undo、租约、`cat`/`grep` 输出带锚** —— [pi-better-edit](https://www.npmjs.com/package/pi-better-edit)。
+- **输出里保留行号、`LINE#HASH`、stale 时做三方合并** —— [pi-hashline-edit](https://www.npmjs.com/package/pi-hashline-edit)。
+- **`grep` 直接回可编辑锚点、`outline`、`copy`/`move`、`replace`** —— [pi-hashline-edit-pro](https://www.npmjs.com/package/pi-hashline-edit-pro)。
+- **输出预算随上下文缩放、`grep` 锚点、编辑后执行命令** —— [@criogaid/pi-hashline-edit](https://www.npmjs.com/package/@criogaid/pi-hashline-edit)。
+- **PDF/ZIP/URL/SQLite 当可读资源、多文件预检** —— [@pi-kaush/pi-better-read-edit](https://www.npmjs.com/package/@pi-kaush/pi-better-read-edit)。
+
+完整对照（含每家付出的常驻 token）：[docs/plugins.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/plugins.md)。
+
 ## 延伸阅读
 
 - [docs/design.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md) — 协议、正确性模型、每个 token 为什么在提示词里；开头是其余文档的地图

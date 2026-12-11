@@ -133,6 +133,18 @@ Only 1:1 replacements are compared, at most 3 notes per reply, and nothing is re
 
 No MVCC or SQLite state, no formatter-drift rebase, no auto-read, no `grep`/`write` takeover, no copy/move/outline tools, no line-ending configuration, no automatic indentation repair. Anchors live in process memory: a restart means reading again, which the context loss already requires.
 
+## When another plugin fits better
+
+This plugin stays at two tools and no state on purpose. If you need more, the honest answer is another plugin, not a patch here:
+
+- **Outline, auto-read, persistent undo, leases, `cat`/`grep` output with anchors** — [pi-better-edit](https://www.npmjs.com/package/pi-better-edit).
+- **Line numbers in the output, `LINE#HASH`, a 3-way merge when an anchor is stale** — [pi-hashline-edit](https://www.npmjs.com/package/pi-hashline-edit).
+- **`grep` that returns editable anchors, `outline`, `copy`/`move`, `replace`** — [pi-hashline-edit-pro](https://www.npmjs.com/package/pi-hashline-edit-pro).
+- **Output budgets that scale with the context window, `grep` anchors, a command after the edit** — [@criogaid/pi-hashline-edit](https://www.npmjs.com/package/@criogaid/pi-hashline-edit).
+- **PDF/ZIP/URL/SQLite as readable resources, multi-file preflight** — [@pi-kaush/pi-better-read-edit](https://www.npmjs.com/package/@pi-kaush/pi-better-read-edit).
+
+The full comparison, including what each one charges in resident prompt tokens: [docs/plugins.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/plugins.md).
+
 ## Further reading
 
 - [docs/design.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md) — the protocol, the correctness model, and why each token is in the prompt (Chinese); it opens with a map of the rest
