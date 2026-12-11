@@ -60,7 +60,7 @@ npm view @criogaid/pi-hashline-edit @pi-kaush/pi-better-read-edit version
 
 [npm](https://www.npmjs.com/package/@criogaid/pi-hashline-edit) · [repo](https://github.com/Criogaid/pi-hashline-edit)
 
-**做法**：`LINE#HASH` 加 `steps` / `then_run` 结构，一次最多 64 个操作、区间不许重叠、缝隙最多一次插入。**一个陈旧锚点拒绝整次调用**，报告直接指向移动后的行。写绑定到"调用时读到的字节"，失败时分别报告 publication 与命令状态（三态）。**结果预算随模型上下文窗口缩放**。`shiftRadius`（默认 15，0–100）控制 stale 时在多大范围内找行。`grep` 可选带锚（`anchors: true`，多花约三分之一 token）。
+**做法**：`LINE#HASH` 加 `steps` / `then_run` 结构，一次最多 64 个操作、区间不许重叠、缝隙最多一次插入。**一个陈旧锚点拒绝整次调用**，报告直接指向移动后的行。写绑定到"调用时读到的字节"，失败时分别报告 publication 与命令状态（三态）。**结果预算随模型上下文窗口缩放**。`shiftRadius`（默认 15，0–100）控制 stale 时在多大范围内找行。**`grep` 合法 UTF-8 的命中行始终带锚**（默认 4 字符 `LINE#HASH`，没有开关；`anchors: false` 是 `read` 的开关，不是 `grep` 的）：内容模式会重读命中文件，算好行哈希再输出，所以 grep 的行可以直接拿去 edit。
 
 **我们借了**：错误直接指向移动后的行、发布三态、输出预算随窗口缩放。
 
@@ -117,6 +117,12 @@ npm view @criogaid/pi-hashline-edit @pi-kaush/pi-better-read-edit version
 | bash 视图拦截 | `pi-better-edit` | ❌ | 改别的工具的输出，隐式且难归因 |
 | 资源投影（PDF / URL / ZIP / SQLite / PR） | `@pi-kaush/pi-better-read-edit` | ❌ | 工具职责蔓延 |
 | 模型黑名单路由 | `@pi-kaush/pi-better-read-edit` | ❌ | 维护成本不明 |
+
+### 为什么他们能给 grep 加锚，我们不能顺手加
+
+`pi-hashline-edit-pro` 与 `@criogaid` 都**换掉了 `grep` 本身**。命中行本来就带行号，他们读一遍命中文件、给每行算 `LINE#HASH`，同一行既是输出也是可编辑地址；代价是一套 grep 的常驻 schema/描述、每个命中文件一次重读、每行多一个 4–5 字符锚点。`pi-better-edit` 没有换原生 `grep`，它拦的是 `bash` 里的 `grep`/`rg`：先改写命令逼出真实行号，再用 AST 分类器重放并核对输出，单是分类器就在 60KB 级。我们的锚是快照里的 3 字符标签，不是行号哈希；grep 命中不指向任何快照，要服务锚就得先读文件建快照，再挂一个第三工具。
+
+`write` 之后同样没有免费的锚：`pi-better-edit` 用 `tool_result` 把写后的文件再打印一遍（带锚、有上限），`@criogaid` 直接在 edit 指南里写"write 后要重新 read/grep 拿锚"，`pi-hashline-edit-pro` 不处理 write。这个问题在同类里要么付一次重读，要么付一次重复打印，没有零成本解。
 
 ---
 
