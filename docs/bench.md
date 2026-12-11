@@ -62,6 +62,19 @@ So the read-side tax is not an implementation accident: it is what this class of
 
 Two models (`sensenova-6.8-flash-lite`, `deepseek-flash`), one run per prompt per round: these are counts from small samples, not rates with tight error bars (sensenova 7/12, deepseek 5/10). The direction is the finding — a parameter description is not where a model decides arguments; a line in the tool's always-on guidelines is. The single edit misfire is survivable by construction: a plain read serves no anchors, `E_UNKNOWN` says to read again, and that run still finished, one read later. Without the guideline the flag is never taken and its 17 tokens buy nothing.
 
+A wording sweep along the same probe (2–3 rounds per arm, both models) looked for a better line. Adoption moved most when the condition named the act ("when you are only reading") *and* the price was on it ("1/3 cheaper"): 7 of 8 read-only runs — but that arm also read plain on 2 of 4 edit prompts, paying a second, anchored read. Adding "when in doubt, keep anchors" pulled adoption back down (2 of 4 on the same model); "unless you plan to edit" inverted the default and was worse on both axes (2 of 8, 2 of 4 misfires). No arm beat the shipped line on both adoption and misfires, so it stands.
+
+| guideline wording | read-only took it | edit runs that read plain | tokens |
+|---|---:|---:|---:|
+| "pass anchors: false when you will not edit what you read" (shipped) | 12 / 22 | 1 / 10 | 15 |
+| "…unless you plan to edit what you read" | 2 / 8 | 2 / 4 | 15 |
+| "when you are only reading, pass anchors: false (1/3 cheaper)" | 7 / 8 | 2 / 4 | 19 |
+| "when the user only asks about a file…" | 4 / 8 | 1 / 4 | 21 |
+| shipped + "when in doubt, keep anchors" | 7 / 12 | 0 / 6 | 22 |
+| "only reading (1/3 cheaper)" + "when in doubt" | 2 / 4 | 1 / 2 | 25 |
+
+Counts, not rates; arms ran 4–22 read-only prompts, so differences of one or two are noise. The lesson is the axis, not the winner: naming the act buys adoption, a doubt clause buys safety, and the two trade against each other.
+
 Where the sentence lives matters as much as what it says: moved into the read tool's own description (12 tokens, no guideline), it was taken in 2 of 12 read-only runs — reliably better than a parameter description and far below the guideline. `PROBE_DEBUG=1 npm run probe:flags` prints the turns that skipped the flag, and they split two ways. Most are silent defaults — "I'll read the file first." then `read({"path":"demo.ts"})`, no mention of anchors at all; the model never considered the argument. The rest pass `"anchors": true` on purpose, and at least one then cites the tag in its answer ("the function that schedules a retry is `fail` (line `c3j`)") — addresses are useful for pointing at lines, even when nothing is edited. Neither is a mistake the guideline can talk away; they are the reasons a read-only turn may still want anchors.
 
 ## 2. A real model, five tasks
