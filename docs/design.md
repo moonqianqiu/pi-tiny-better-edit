@@ -289,7 +289,7 @@ edited src/cart.ts (-1 +1)
 | name | 1 | — |
 | description | 56 | 输出格式与锚点位置（不写清 → 模型自编锚点，最贵的一类失败） |
 | promptSnippet | 13 | 让 `<tools>` 段有一行索引 |
-| promptGuidelines | 15 | 一条使用纪律：只在不会编辑时用纯读。实测里 schema 描述一个都带不动（0/10），加了这句才 11/18（[bench.md](./bench.md)） |
+| promptGuidelines | 15 | 一条使用纪律：只在不会编辑时用纯读。实测里 schema 描述一个都带不动（0/10），加了这句才 12/22（[bench.md](./bench.md)） |
 | JSON schema（path/offset/limit/anchors/help） | 95 | 参数形状 + `anchors: false` 的免税通道 |
 | 合计 | **180** | 内置 159 |
 
@@ -319,8 +319,8 @@ definition + system prompt contribution 与本插件注册的 tool 逐段量起�
 read 从 −11 变成 +21：17 tok 在 schema 的 `anchors` 属性上（属性骨架约 12，
 描述 "Plain lines without anchors; not editable" 约 5），15 tok 在那条 guideline 上。
 两者缺一不可：只给属性，两个真模型 10 次只读任务里一次都没用（0/10）；加上那句
-"read: pass anchors: false when you will not edit what you read." 才 11/18，代价是约
-1/8 的改任务会先纯读一次、再补一次带锚读（`E_UNKNOWN` 的 `next` 就是为此写的）。
+"read: pass anchors: false when you will not edit what you read." 才 12/22，代价是约
+1/10 的改任务会先纯读一次、再补一次带锚读（`E_UNKNOWN` 的 `next` 就是为此写的）。
 它买的是**读侧可以拒付**那 3.31/行的税：纯阅读会话用 `anchors: false`，173 行文件从 2,336
 回到 1,774（只比内置贵 10）。
 edit 多的 46 tok 分三处：description 的 26（内置那句 "Make exact string replacements" 不需要解释协议，

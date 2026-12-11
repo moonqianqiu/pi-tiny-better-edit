@@ -57,9 +57,11 @@ So the read-side tax is not an implementation accident: it is what this class of
 | configuration | read-only runs that passed `anchors: false` | edit runs that read plain |
 |---|---:|---:|
 | schema description only | 0 / 10 | 0 / 2 |
-| plus one `READ_GUIDELINES` line | 11 / 18 | 1 / 8 |
+| plus one `READ_GUIDELINES` line | 12 / 22 | 1 / 10 |
 
-Two models (`sensenova-6.8-flash-lite`, `deepseek-flash`), one run per prompt per round: these are counts from small samples, not rates with tight error bars. The direction is the finding — a parameter description is not where a model decides arguments; a line in the tool's always-on guidelines is. The single edit misfire is survivable by construction: a plain read serves no anchors, `E_UNKNOWN` says to read again, and that run still finished, one read later. Without the guideline the flag is never taken and its 17 tokens buy nothing.
+Two models (`sensenova-6.8-flash-lite`, `deepseek-flash`), one run per prompt per round: these are counts from small samples, not rates with tight error bars (sensenova 7/12, deepseek 5/10). The direction is the finding — a parameter description is not where a model decides arguments; a line in the tool's always-on guidelines is. The single edit misfire is survivable by construction: a plain read serves no anchors, `E_UNKNOWN` says to read again, and that run still finished, one read later. Without the guideline the flag is never taken and its 17 tokens buy nothing.
+
+`PROBE_DEBUG=1 npm run probe:flags` prints the turns that skipped the flag, and they split two ways. Most are silent defaults — "I'll read the file first." then `read({"path":"demo.ts"})`, no mention of anchors at all; the model never considered the argument. The rest pass `"anchors": true` on purpose, and at least one then cites the tag in its answer ("the function that schedules a retry is `fail` (line `c3j`)") — addresses are useful for pointing at lines, even when nothing is edited. Neither is a mistake the guideline can talk away; they are the reasons a read-only turn may still want anchors.
 
 ## 2. A real model, five tasks
 

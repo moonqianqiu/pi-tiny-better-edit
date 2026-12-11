@@ -128,27 +128,43 @@ async function run(prompt) {
 		});
 	});
 	const reads = [];
+	const transcript = [];
 	for (const line of out.split("\n")) {
 		if (!line.startsWith("{")) continue;
 		try {
 			const event = JSON.parse(line);
 			if (event.type !== "message_end" || event.message?.role !== "assistant") continue;
 			for (const part of event.message.content ?? []) {
-				if (part.type === "toolCall" && (part.toolName ?? part.name) === "read") reads.push(part.arguments ?? {});
+				if (part.type === "text") transcript.push(part.text);
+				if (part.type === "toolCall") {
+					const name = part.toolName ?? part.name;
+					transcript.push(`[${name}] ${JSON.stringify(part.arguments ?? {})}`);
+					if (name === "read") reads.push(part.arguments ?? {});
+				}
 			}
 		} catch {}
 	}
 	const after = await readFile(join(dir, "demo.ts"), "utf-8").catch(() => "");
 	await rm(dir, { recursive: true, force: true }).catch(() => {});
-	return { reads, plain: reads.filter((args) => args.anchors === false).length, edited: after.includes("MAX_ATTEMPTS = 4") };
+	return {
+		reads,
+		plain: reads.filter((args) => args.anchors === false).length,
+		edited: after.includes("MAX_ATTEMPTS = 4"),
+		transcript,
+	};
 }
 
 let readOnly = { runs: 0, plain: 0 };
 let edits = { runs: 0, plain: 0, ok: 0 };
 for (const [name, prompt] of PROMPTS) {
-	const { reads, plain, edited } = await run(prompt);
+	const { reads, plain, edited, transcript } = await run(prompt);
 	const plainArgs = reads.map((args) => (args.anchors === false ? "plain" : "anchored")).join(",");
 	console.log(`${name.padEnd(8)} reads ${reads.length} [${plainArgs}] | ${name === "edit" ? `edited ${edited}` : `anchors:false ${plain}/${reads.length}`}`);
+	// PROBE_DEBUG=1 dumps the turns that did not take the flag: what the model said
+	// and called instead, which is the only way to tell a near miss from a decision.
+	if (process.env.PROBE_DEBUG && name !== "edit" && plain === 0) {
+		for (const entry of transcript) console.log(`    ${entry.replaceAll("\n", " ").slice(0, 300)}`);
+	}
 	if (name === "edit") {
 		edits.runs++;
 		edits.plain += plain ? 1 : 0;

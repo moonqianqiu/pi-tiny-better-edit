@@ -19,7 +19,7 @@ npm run check      # tsc --noEmit + node --test test/*.test.mjs
 npm run audit      # token table: real tokenizer, real tool runs, no network
 npm run prefixes   # what a per-row address costs, against the shapes others print
 npm run ab         # real model, both modes, 5 runs per task
-npm run probe:flags # real model: does it take read({anchors:false}) when only reading?
+npm run probe:flags # real model: does it take read({anchors:false}) when only reading? (PROBE_DEBUG=1 dumps the turns that skip it)
 npm run e2e        # real pi, scripted model: read → edit, stale repair, chained edit
 ```
 

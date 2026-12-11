@@ -23,7 +23,7 @@ export const READ_SNIPPET = "Read a file as HASH\u2502content rows that edit can
 /**
  * The flag lives in the schema; this line is what makes a model take it. Measured
  * with `npm run probe:flags` on two models: schema description alone, 0 of 10
- * read-only prompts used it; with this line, 11 of 18 did, and 1 of 8 edit prompts
+ * read-only prompts used it; with this line, 12 of 22 did, and 1 of 10 edit prompts
  * read plain first — repaired by `E_UNKNOWN`'s next at the cost of one read.
  * 15 resident tokens; without it the escape hatch is dead weight (docs/risks.md).
  */
