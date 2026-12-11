@@ -170,6 +170,29 @@ test("a UTF-8 BOM over a GBK body is refused with a specific reason", async () =
 	}
 });
 
+test("a GBK file with the single-byte euro round-trips and stays editable", async () => {
+	// CP936 maps € to the lone byte 0x80, which a two-byte-only encoder never
+	// produces: the round trip fails and a legitimate price list is refused as
+	// "neither UTF-8 nor GBK". 价格:€100 from codepage 936.
+	const label = gbk([0xbc, 0xdb, 0xb8, 0xf1, 0x3a]);
+	const original = Buffer.concat([label, Buffer.from([0x80, 0x31, 0x30, 0x30, 0x0a])]);
+	const ws = await workspace(original);
+	try {
+		const result = await ws.read({ path: "a.txt" });
+		assert.match(plain(result), /· GBK/);
+		assert.ok(plain(result).includes("价格:€100"), `expected the price line, got: ${plain(result)}`);
+		const row = rowsOf(result)[0];
+		await ws.edit({ path: "a.txt", edits: [{ from: anchorOf(row), text: "价格:€200" }] });
+		assert.deepEqual(
+			[...(await ws.bytes())],
+			[...Buffer.concat([label, Buffer.from([0x80, 0x32, 0x30, 0x30, 0x0a])])],
+			"the euro stayed the single GBK byte",
+		);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("a GBK file with the non-canonical space pair is named as such, not as 'not text'", async () => {
 	// A3 A0 is the other byte pair for U+3000; it decodes fine and re-encodes to
 	// A1 A1, so it cannot round-trip. The refusal should say that, because a user

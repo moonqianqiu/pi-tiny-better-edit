@@ -207,6 +207,27 @@ test("a duplicate inserted ahead does not move an anchor onto different content"
 	}
 });
 
+test("a reordered duplicate group keeps each tag on its own physical line", () => {
+	// Two identical lines swap order together with their contexts. The neighbour
+	// matching proves which physical line is which; a pin looked up by the new
+	// (k, content) would hand each tag to the other copy, because the match
+	// succeeded but the occurrence order changed.
+	const previous = buildAnchorRows([line("fnA() {"), line("  x = 1;"), line("}"), line("fnB() {"), line("  x = 1;"), line("}")]);
+	const swapped = buildAnchorRows([line("fnB() {"), line("  x = 1;"), line("}"), line("fnA() {"), line("  x = 1;"), line("}")], previous);
+	assert.equal(swapped[4].tag, previous[1].tag, "fnA's copy keeps its tag");
+	assert.equal(swapped[1].tag, previous[4].tag, "fnB's copy keeps its tag");
+});
+
+test("a pinned line does not hand its tag to a new copy above it", () => {
+	// The served x stays at its slot with its neighbours; a new x appears above
+	// it. The pin matched the line at index 2, so the tag must land there — not
+	// on the newcomer, whose new k happens to equal the old row's.
+	const previous = buildAnchorRows([line("a"), line("b"), line("x"), line("c")]);
+	const current = buildAnchorRows([line("x"), line("b"), line("x"), line("c")], previous);
+	assert.equal(current[2].tag, previous[2].tag);
+	assert.notEqual(current[0].tag, previous[2].tag);
+});
+
 test("an incomplete duplicate group from a plain read cannot keep an old tag", () => {
 	// A plain read past the anchor space keeps old tags but stores no rows. If the
 	// file later shrinks, the old tag's `dupes` is the only surviving evidence

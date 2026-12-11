@@ -168,6 +168,13 @@ export function encodeGbk(text: string): Buffer {
 			bytes.push(code);
 			continue;
 		}
+		// CP936 maps the euro to the single byte 0x80, which the encoder's
+		// two-byte walk never sees. Without this, a legitimate GBK price list
+		// fails the round trip and is refused as "neither UTF-8 nor GBK".
+		if (char === "\u20AC") {
+			bytes.push(0x80);
+			continue;
+		}
 		const pair = table.get(char);
 		if (!pair) throw new NotInGbk(char);
 		bytes.push(pair[0], pair[1]);

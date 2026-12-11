@@ -154,9 +154,12 @@ function claimTag(identity: string, taken: Map<string, string>): string {
  * `reserved` contains tags that were already declared dead. They stay reserved
  * so a salted newcomer cannot take them, and they can never be pinned again.
  *
- * The pin is a lookup, not a search: at the full space every tag is taken, so
- * re-deriving a salted tag by probing would hit the "space is full" guard
- * before finding the tag this line already owns.
+ * The pin is a lookup by physical index, not a search and not a `(k, content)`
+ * table: at the full space every tag is taken, so re-deriving a salted tag by
+ * probing would hit the "space is full" guard before finding the tag this line
+ * already owns; and `k` can shift even when the physical match succeeded (a
+ * group reordered, a copy inserted above), so looking the pin up by the new
+ * `(k, content)` would hand the tag to a different physical line.
  */
 export function buildAnchorRows(
 	lines: Line[],
@@ -198,18 +201,21 @@ export function buildAnchorRows(
 	for (const tag of previousByTag.keys()) taken.set(tag, deadOwner(tag));
 	for (const tag of deadReserved) taken.set(tag, deadOwner(tag));
 
-	// Tags that still name the same physical line. An old tag is never allowed
-	// to fall back to its old `k`: a deleted copy and an inserted copy can leave
-	// the same `k` in the new file while the physical line the model saw is gone.
-	const pinned = new Map<string, string>();
-	const claimed = new Set<number>();
+	// Tags that still name the same physical line, keyed by the index they were
+	// matched to. An old tag is never allowed to fall back to its old `k`: a
+	// deleted copy and an inserted copy can leave the same `k` in the new file
+	// while the physical line the model saw is gone — and a successful match can
+	// itself land on a new `k` when the group's order changed. Pinned tags stay
+	// reserved as dead in `taken`, so `claimTag` cannot hand one to an unpinned
+	// line whose new `(k, content)` happens to equal the old row's.
+	const pinnedIdentities = new Set<string>();
+	const pinnedAt = new Map<number, string>();
 	const tryPin = (row: AnchorRow, index: number): boolean => {
-		if (claimed.has(index) || deadReserved.has(row.tag)) return false;
+		if (pinnedAt.has(index) || deadReserved.has(row.tag)) return false;
 		const identity = identityOf(row.k, row.text);
-		if (pinned.has(identity)) return false;
-		pinned.set(identity, row.tag);
-		taken.set(row.tag, identity);
-		claimed.add(index);
+		if (pinnedIdentities.has(identity)) return false;
+		pinnedIdentities.add(identity);
+		pinnedAt.set(index, row.tag);
 		return true;
 	};
 	const currentByNeighbour = (current: number[]): Map<string, number[]> => {
@@ -302,7 +308,7 @@ export function buildAnchorRows(
 			text,
 			k,
 			dupes: counts.get(text) ?? 1,
-			tag: pinned.get(identity) ?? claimTag(identity, taken),
+			tag: pinnedAt.get(i) ?? claimTag(identity, taken),
 			before,
 			after,
 		};

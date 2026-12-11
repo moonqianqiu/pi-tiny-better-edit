@@ -306,6 +306,20 @@ test("a duplicate inserted at the old index cannot steal the anchor", async () =
 	}
 });
 
+test("a reordered duplicate group still edits the block the model named", async () => {
+	const ws = await workspace("fnA() {\n  x = 1;\n}\nfnB() {\n  x = 1;\n}\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const inFnA = anchorOf(rows[1]);
+		await writeFile(ws.file, "fnB() {\n  x = 1;\n}\nfnA() {\n  x = 1;\n}\n", "utf-8");
+		await ws.read({ path: "a.ts" });
+		await ws.edit({ path: "a.ts", edits: [{ from: inFnA, text: "  x = 2;" }] });
+		assert.equal(await ws.text(), "fnB() {\n  x = 1;\n}\nfnA() {\n  x = 2;\n}\n", "the edit landed in fnA, not fnB");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("read then edit by anchor, then chain without re-reading", async () => {
 	const ws = await workspace("const a = 1;\nconst b = 2;\n");
 	try {
