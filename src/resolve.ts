@@ -12,7 +12,7 @@
  */
 import type { Line } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
-import { clipLine, hasSameNeighbours, normalizeAnchor, renderRow } from "./protocol.ts";
+import { clipLine, hasSameNeighbours, normalizeRowAnchor, renderRow } from "./protocol.ts";
 import type { FileSnapshot, SnapshotStore } from "./snapshot.ts";
 
 
@@ -41,7 +41,7 @@ function refuse(
 }
 
 export function resolveAnchor(snapshot: FileSnapshot, current: Line[], rawTag: string, store: SnapshotStore): number {
-	const tag = normalizeAnchor(rawTag);
+	const tag = normalizeRowAnchor(rawTag);
 	const row = snapshot.tags.get(tag);
 	if (!row) {
 		const foreign = store.findForeign(tag, snapshot.abs);

@@ -19,7 +19,7 @@ import { ToolError } from "./errors.ts";
 import { renderHelp } from "./help.ts";
 import { displayPath, realPath, resolvePath } from "./paths.ts";
 import { READ_DESCRIPTION, READ_GUIDELINES, READ_SNIPPET, readSchema } from "./prompt.ts";
-import { SEP, clipLine, normalizeAnchor, renderRow } from "./protocol.ts";
+import { ANCHOR_SPACE, clipLine, normalizeRowAnchor, renderRow } from "./protocol.ts";
 import type { SnapshotStore } from "./snapshot.ts";
 
 const MAX_LINES = 2000;
@@ -80,6 +80,11 @@ async function imageBlocks(buffer: Buffer, mimeType: string, display: string, mo
 	];
 }
 
+/** `1 line` / `2 lines`, so counts read as sentences in every message. */
+function linesLabel(count: number): string {
+	return `${count} ${count === 1 ? "line" : "lines"}`;
+}
+
 async function readFileAsRows(
 	rawPath: string,
 	offset: number | string | undefined,
@@ -117,19 +122,29 @@ async function readFileAsRows(
 	const decoded = decodeBytes(buffer);
 	const empty = decoded.lines.length === 0;
 	const lines = withVirtualEmptyLine(decoded.lines);
-	// Built through the store, not by `buildAnchorRows` directly: a rebuild that
-	// does not pin the previous generation can hand a line a different tag than
-	// the one the model is holding, and `offset` as an anchor would then miss.
-	const rows = snapshots.rowsFor(abs, lines);
+	// A plain read with a line offset needs no rows to print, and a file beyond
+	// the anchor space cannot build them. Anchored reads, and plain reads that
+	// start at an anchor, still need the rows — the first to print tags, the second
+	// to find one. On smaller files the rows are built even when nothing is served:
+	// they are the previous generation the next rebuild pins, and dropping them
+	// would let a colliding line take a tag the model already holds.
+	const rows =
+		anchors || typeof offset === "string" || lines.length <= ANCHOR_SPACE
+			? snapshots.rowsFor(abs, lines)
+			: [];
 
 	let start = 0;
 	if (typeof offset === "string") {
 		// A pasted row is "tag│content"; only the tag part is the anchor.
-		const anchor = normalizeAnchor(offset.split(SEP)[0]);
+		const anchor = normalizeRowAnchor(offset);
 		const row = rows.find((candidate) => candidate.tag === anchor);
 		if (!row) {
+			const foreign = snapshots.findForeign(anchor, abs);
+			if (foreign) {
+				throw new ToolError("E_FOREIGN", `${anchor} belongs to ${foreign.display}, not ${display}.`);
+			}
 			throw new ToolError("E_UNKNOWN", `${anchor} is not an anchor of ${display}.`, {
-				next: "Read the file again (anchors are on by default) and use a tag from its rows.",
+				next: "Read the file again (anchors are on by default) and use a 3-character anchor from its rows; pass a JSON number for a line offset.",
 			});
 		}
 		start = row.index;
@@ -137,7 +152,7 @@ async function readFileAsRows(
 		start = Math.max(0, Math.floor(offset) - 1);
 	}
 	if (start >= lines.length) {
-		throw new ToolError("E_BAD_SHAPE", `offset ${offset} is beyond end of file (${lines.length} lines total).`, {
+		throw new ToolError("E_BAD_SHAPE", `offset ${offset} is beyond end of file (${linesLabel(lines.length)} total).`, {
 			next: "Read without an offset, or use a line inside the file.",
 		});
 	}
@@ -159,13 +174,9 @@ async function readFileAsRows(
 		requested = limit < 0 ? remaining + Math.floor(limit) : Math.floor(limit);
 	}
 	if (requested <= 0) {
-		// Covers `limit: 0` and a negative limit that overshoots what is left: the
-		// arithmetic is legal, the page would not be. `lines 1-0 of 3`, or
-		// `lines 5-4 of 5` with a hint to continue at the line you just asked for,
-		// is a round trip that teaches nothing.
 		throw new ToolError(
 			"E_BAD_SHAPE",
-			`limit ${limit} from offset ${offset ?? 1} would serve no lines (${lines.length} lines total).`,
+			`limit ${limit} from offset ${offset ?? 1} would serve no lines (${linesLabel(lines.length)} total).`,
 			{ next: "Pass a limit that leaves at least one line, or read without a limit." },
 		);
 	}
@@ -203,7 +214,10 @@ async function readFileAsRows(
 	}
 
 	const total = lines.length;
-	const range = !empty && start === 0 && shown === total ? `${total} lines` : `lines ${start + 1}-${start + shown} of ${total}`;
+	const range =
+		!empty && start === 0 && shown === total
+			? linesLabel(total)
+			: `lines ${start + 1}-${start + shown} of ${total}`;
 	// The flag is how the model learns the file is not UTF-8: it costs nothing
 	// when the file is UTF-8, and it is the only warning before an edit tries to
 	// write a character GBK has no bytes for. "no emoji" is 3 more tokens on a

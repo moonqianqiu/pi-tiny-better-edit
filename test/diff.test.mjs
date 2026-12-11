@@ -103,3 +103,15 @@ test("a file that did not change still shows the row beside the edit point", () 
 	assert.equal(diff.removed, 0);
 	assert.equal(diff.truncated, false);
 });
+
+test("beforeRows must cover the whole file to be used", () => {
+	// A snapshot can hold fewer rows than the file has lines (a file that outgrew
+	// the anchor space). Its rows are not rows for this `before`, and indexing them
+	// by a late dead line would read past the end.
+	const before = lines(["a", "b", "c"]);
+	const after = lines(["a", "b", "C"]);
+	const short = buildAnchorRows(before).slice(0, 2);
+	const diff = renderDiff(before, after, buildAnchorRows(after), 1, short);
+
+	assert.deepEqual(diff.text.split("\n").map(shaped), ["  b", "- c", "+ C"]);
+});

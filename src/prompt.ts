@@ -14,7 +14,7 @@ const ANCHOR_HINT = "the 3 characters before \u2502";
 export const READ_DESCRIPTION = [
 	"Read a text file as `HASH\u2502content` rows.",
 	`Keep a row's HASH for \`edit\`; it is ${ANCHOR_HINT}.`,
-	"`offset` accepts a line number or a HASH.",
+	"`offset`: number = line, string = HASH.",
 	"Images return as attachments; binary, UTF-16 and directories are refused.",
 ].join(" ");
 
@@ -50,7 +50,7 @@ export const EDIT_GUIDELINES: string[] = [
 export const readSchema = Type.Object({
 	path: Type.String({ description: "File path" }),
 	offset: Type.Optional(
-		Type.Union([Type.Number(), Type.String()], { description: "1-based line number or an anchor" }),
+		Type.Union([Type.Number(), Type.String()], { description: "1-based line (number) or 3-char anchor (string)" }),
 	),
 	limit: Type.Optional(Type.Number({ description: "Max lines to return" })),
 	anchors: Type.Optional(

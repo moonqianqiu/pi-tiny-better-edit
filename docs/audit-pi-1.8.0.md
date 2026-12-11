@@ -17,10 +17,10 @@
 | R5 | 首行超限 | 提示 `Use bash: sed -n 'Np' …` | 显示带锚点的占位行（`[line is 12KB, too long to show]`），仍可整行替换；没有内置那句 bash 提示 |
 | R6 | offset 越界 | `Offset N is beyond end of file (M lines total)` | 同款 |
 | R7 | 空文件 | 返回空字符串 | 返回一个空锚点行，可直接编辑 |
-| R8 | 大文件 | 流式读取，按上限截断 | 字节上限 100MB；**行数上限 32,768**（= 锚点空间）。超出 → `E_TOO_LARGE`，文案说明是行数。此前这一段既没有上限也没有出口，33,000 行会静默挂死 |
+| R8 | 大文件 | 流式读取，按上限截断 | 字节上限 100MB；锚定 read/edit 另受 **32,768 行**（= 锚点空间）限制，超出 → `E_TOO_LARGE`；`read({anchors:false})` 不建 rows，不受行数限制。此前这一段既没有上限也没有出口，33,000 行会静默挂死 |
 | R9 | BOM / 编码 | `splitBom`；UTF-8 宽容解码（非法字节 → U+FFFD） | BOM 剥离；读容忍 U+FFFD，写拒绝 |
 | R10 | 目录 / 不存在 / 无权限 | `access` 后给可读错误 | 同款文案 |
-| R11 | 1-indexed offset | `startLine = offset - 1` | 同，并额外接受锚点 |
+| R11 | 1-indexed offset | `startLine = offset - 1` | 同，但类型即语义：JSON number 是行号，string 是 3 字符锚点（整行也可，取 `│` 前） |
 | R12 | `outputSchema` | 声明 text / image 联合类型 | **有意偏离**：未声明。本仓库没有 codemode 用例，缺省时 `tools.read()` 的行为未验证；为一个没测过的路径往常驻定义里加一段 schema，违背"不确定就不付 token"。何时补：有人真的在 codemode 里用 `read` |
 
 ## 2. edit：必须复刻

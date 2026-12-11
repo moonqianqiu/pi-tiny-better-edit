@@ -9,7 +9,9 @@
  * A lock file closes that window. Locks live in the OS temp directory keyed by
  * the absolute path, so nothing is left next to the user's files, and every
  * process of this user sees the same lock. A holder that dies leaves its lock
- * behind, so a lock older than `staleMs` is stolen.
+ * behind, so a lock older than `staleMs` is stolen once its recorded PID is
+ * gone. A live holder is never displaced, however old its lock looks: replacing
+ * a live lock would let its release race with the new holder's write.
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -29,6 +31,32 @@ export function lockPathFor(abs: string): string {
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
+/**
+ * Best-effort liveness probe for a PID recorded in a lock file. `EPERM` means
+ * the process exists but belongs to another user, so it is alive; only `ESRCH`
+ * (or an invalid PID) is treated as gone. Anything else is treated as alive so
+ * an unexpected platform error cannot turn into stealing a live lock.
+ */
+function isProcessAlive(pid: unknown): boolean {
+	if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code !== "ESRCH";
+	}
+}
+
+/** The fields a lock records, or `undefined` when its content is not a JSON object. */
+function readLockFields(held: string): { pid?: unknown; token?: unknown } | undefined {
+	try {
+		const parsed: unknown = JSON.parse(held);
+		return parsed && typeof parsed === "object" ? (parsed as { pid?: unknown; token?: unknown }) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export interface LockOptions {
 	timeoutMs?: number;
 	staleMs?: number;
@@ -45,8 +73,9 @@ export async function acquireFileLock(abs: string, options: LockOptions = {}): P
 	for (;;) {
 		try {
 			const handle = await open(path, "wx");
-			// The token is what makes release safe: a holder whose lock was stolen
-			// as stale must not delete the lock the new holder now owns.
+			// The token is what makes release safe: a lock replaced by a new
+			// holder (steal, manual cleanup, or an older version) must not be
+			// deleted by the previous owner's release.
 			const token = randomBytes(12).toString("hex");
 			try {
 				await handle.writeFile(JSON.stringify({ pid: process.pid, at: Date.now(), token }));
@@ -59,13 +88,8 @@ export async function acquireFileLock(abs: string, options: LockOptions = {}): P
 				released = true;
 				const held = await readFile(path, "utf8").catch(() => undefined);
 				if (held === undefined) return;
-				let owner: unknown;
-				try {
-					owner = (JSON.parse(held) as { token?: unknown }).token;
-				} catch {
-					return; // not ours to interpret, and not ours to delete
-				}
-				if (owner !== token) return;
+				// Not ours to interpret, and not ours to delete.
+				if (readLockFields(held)?.token !== token) return;
 				await unlink(path).catch(() => {});
 			};
 		} catch (error) {
@@ -77,18 +101,30 @@ export async function acquireFileLock(abs: string, options: LockOptions = {}): P
 			}
 			const info = await stat(path).catch(() => undefined);
 			if (info && Date.now() - info.mtimeMs > staleMs) {
-				// The holder died. Steal by renaming the lock we just looked at to a
-				// name only we can produce: rename is atomic and succeeds for exactly
-				// one of two processes that both decided the lock was stale, so there
-				// is no window in which both of them think they own it.
-				const buried = `${path}.${randomBytes(6).toString("hex")}.stale`;
-				try {
-					await rename(path, buried);
-				} catch {
-					continue; // someone else got there first; go round and try to create
+				const held = await readFile(path, "utf8").catch(() => undefined);
+				if (held !== undefined) {
+					// A malformed lock has no pid, so it counts as abandoned.
+					if (!isProcessAlive(readLockFields(held)?.pid)) {
+						// The holder died. Steal by renaming the lock we just looked at to a
+						// name only we can produce: rename is atomic and succeeds for exactly
+						// one of two processes that both decided the lock was stale, so there
+						// is no window in which both of them think they own it.
+						const buried = `${path}.${randomBytes(6).toString("hex")}.stale`;
+						let moved = false;
+						try {
+							await rename(path, buried);
+							moved = true;
+						} catch {
+							// someone else got there first; fall through to the normal wait
+						}
+						if (moved) {
+							await unlink(buried).catch(() => {});
+							continue;
+						}
+					}
 				}
-				await unlink(buried).catch(() => {});
-				continue;
+				// Unreadable/vanished lock, a live owner, or a lost rename race:
+				// wait and go round; do not steal without a positive dead-PID signal.
 			}
 			if (Date.now() >= deadline) {
 				throw new ToolError("E_IO", `another process is editing ${abs}.`, {

@@ -32,6 +32,7 @@ import { withFileLock } from "./lock.ts";
 import { COPIED_ROW_PATTERN } from "./protocol.ts";
 import { resolveAnchor } from "./resolve.ts";
 import type { SnapshotStore } from "./snapshot.ts";
+import type { UndoStore } from "./undo.ts";
 
 interface EditItem {
 	from: string;
@@ -45,16 +46,6 @@ interface EditParams {
 	edits?: EditItem[] | string | EditItem;
 	undo?: boolean;
 	help?: boolean;
-}
-
-export interface UndoRecord {
-	/** The bytes exactly as they were before the edit. Undo puts these back
-	 *  verbatim: re-encoding remembered text would make undo depend on the
-	 *  encoding being read the same way a second time, and on a wrong guess that
-	 *  would write the corruption back instead of removing it. */
-	beforeBytes: Buffer;
-	/** Digest of the file right after that edit. */
-	afterDigest: string;
 }
 
 const MAX_EDITS = 64;
@@ -125,7 +116,7 @@ function assertWritableText(items: EditItem[]): void {
 	}
 }
 
-export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string, UndoRecord>) {
+export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore) {
 	const attempts = new Map<string, { key: string; count: number }>();
 
 	return {
@@ -172,12 +163,17 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 							});
 						}
 
-						const info = await statFile(abs);
+						const info = await statEditTarget(abs, display);
 						// Same door as `read`: an edit needs the whole file, a decode and a
 						// rewrite, so it cannot serve what a read would have refused.
 						assertSizeWithinLimit(info.size, display);
 						const buffer = await readFile(abs);
 						assertEditableEncoding(buffer, display);
+						if (buffer.includes(0)) {
+							throw new ToolError("E_BAD_SHAPE", `${display} is a binary file.`, {
+								next: "Nothing was written; edit it with a binary-safe tool.",
+							});
+						}
 
 						const decodedBefore = decodeBytes(buffer);
 						if (decodedBefore.invalidUtf8) {
@@ -258,8 +254,9 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: Map<string
 						// Render before writing: a write must never succeed and then fail to
 						// render. The rows it prints are the rows the snapshot stores, so
 						// the anchors in this reply are the ones `put` authorizes.
+						const beforeRows = sameTextLines(snapshot.lines, before) ? snapshot.rows : undefined;
 						const afterRows = snapshots.rowsFor(abs, after);
-						const diff = renderDiff(current, after, afterRows);
+						const diff = renderDiff(current, after, afterRows, 1, beforeRows);
 						const drift = renderDrift(indentDrift(current, ranges));
 
 						// Encoding is decided before the write attempt: a character the
@@ -378,17 +375,36 @@ function omittedDeleteNote(lines: number): string {
 	return `\n\`text\` was omitted, so ${lines} line(s) were deleted. If that was not the intent, send undo: true.`;
 }
 
+async function statEditTarget(abs: string, display: string) {
+	try {
+		return await statFile(abs);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+			throw new ToolError("E_NOT_FOUND", `${display} no longer exists.`, {
+				next: "Read it again if it was recreated; nothing was written.",
+			});
+		}
+		throw error;
+	}
+}
+
+/** Whether two line arrays carry the same text, so anchors built from one fit the other. */
+function sameTextLines(a: readonly Line[], b: readonly Line[]): boolean {
+	return a.length === b.length && a.every((line, index) => line.text === b[index].text);
+}
+
 async function undoLast(
 	abs: string,
 	display: string,
 	snapshots: SnapshotStore,
-	undoRecords: Map<string, UndoRecord>,
+	undoRecords: UndoStore,
 ) {
 	const record = undoRecords.get(abs);
 	if (!record) {
 		throw new ToolError("E_BAD_SHAPE", `no edit of ${display} to undo in this session.`);
 	}
-	const info = await statFile(abs);
+	const info = await statEditTarget(abs, display);
+	assertSizeWithinLimit(info.size, display);
 	const buffer = await readFile(abs);
 	const current = decodeBytes(buffer);
 	const currentText = joinLines(current.lines);

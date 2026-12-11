@@ -2,6 +2,34 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## Unreleased
+
+**Seven behaviours that were reachable in code, not just in theory.** A plain read of a 33,000-line file still built anchors and died on the 32,768-line cap; `undo` skipped the 100MB guard; `offset: "059"` could mean line 59 or anchor `059`; `edit` rejected a row pasted whole from `read`; a file turned binary after the read could still be edited; a collision could print a dead anchor the model never held; and a deleted file surfaced as `E_IO` instead of `E_NOT_FOUND`.
+
+- **Plain reads past the anchor space.** `read({anchors:false})` no longer calls `rowsFor` unless it starts at an anchor; a 33,000-line file serves its first page, while an anchored read of the same file still reports `E_TOO_LARGE`. The snapshot's row budget now counts lines too, so the bypass cannot smuggle 400k+ lines into memory.
+- **`undo` shares the read limit.** It stats, checks 100MB, then reads; a file grown past the cap is refused before it is loaded.
+- **`offset` types are the contract.** A JSON number is a 1-based line; a string is always a 3-character anchor (a full row works, only the part before `│` counts). `"059"` is an anchor, never line 59. Description, schema, help and `E_UNKNOWN`'s `next` all say it.
+- **`edit` accepts a whole row as `from`/`to`.** `resolveAnchor` takes the 3 characters before `│`, so the row the model just copied works without editing it by hand; a diff's leading `+ ` is ignored too.
+- **`edit` refuses a file that became binary.** A NUL check after decoding stops a stale anchor from writing into a file `read` would now reject.
+- **`-` rows in a diff use the anchor the model holds.** When the snapshot still matches the pre-edit text, `renderDiff` receives its rows instead of rebuilding a colliding line under a different tag.
+- **A deleted target is `E_NOT_FOUND`.** Both `edit` and `undo` turn ENOENT into the same answer `read` gives, instead of `E_IO: ENOENT ... Fix the cause and retry`.
+- Resident prompt moves 521 → **528** (read 187, edit 341; built-in 454): seven tokens buy the `offset` type contract.
+
+**Three remaining edges.** Undo records had no total cap, so a session that touched many large files could retain unbounded bytes; a stale lock was stolen by age alone, even when its owner was alive; and the atomic write's metadata contract was implicit.
+
+- **Undo is bounded.** `UndoStore` keeps at most 64 files / 64MB of `beforeBytes`, evicting the oldest record first and always retaining the edit that just succeeded (a single oversized file is allowed as a soft overage). An evicted file returns the same "no edit to undo" answer as a file that was never edited.
+- **A live lock is never stolen.** Stale takeover now requires both `age > staleMs` and a dead owner PID (`process.kill(pid, 0)`; `EPERM` counts as alive, `ESRCH` as gone). This closes the practical window where a slow but live holder's release could race a new holder. Release still checks the token; the residual read-token→unlink TOCTOU and PID-reuse limits are recorded in [docs/risks.md](docs/risks.md).
+- **Metadata is a contract, not a promise.** The atomic write documents that it preserves only `mode & 0o777`; owner/group, setuid/setgid/sticky, ACL and xattr are not guaranteed, and Windows ACLs are inherited from the temp file. No write path was weakened to chase metadata: atomicity stays the priority. See [docs/design.md](docs/design.md) §4.4 and §11.
+- New tests cover the undo count/byte caps and LRU refresh, a live stale holder that must not be stolen, and a release that must not delete a lock whose token changed.
+
+**Two more, found while auditing that batch — both at the anchor-space limit.**
+
+- **A full anchor space could be filled once and never rebuilt.** Pinning prefilled all 32,768 tags, so re-deriving a salted line's tag by probing hit "all 32768 anchors are taken" on the second read of the same file. A rebuild now looks the pinned `(k, content)` up in a `(k, content) → tag` map instead of searching for it; a 30k-line build measures no slower, and the rebuild path roughly 2–3× faster.
+- **A plain read past the anchor space stored the previous generation's rows.** Those rows pinned tags for lines that were gone (space a full pool cannot spare) and left the diff indexing an array shorter than the file. Such a read now stores no rows, and `renderDiff` only uses `beforeRows` when it covers the whole file; an edit whose pre-edit state cannot be anchored is refused with `E_TOO_LARGE` before anything is written.
+- Two small ones on the read path: an anchor that belongs to another file is `E_FOREIGN` instead of advising a re-read that cannot produce it, and a one-line file's header says `1 line` instead of `1 lines`.
+- **A deleted tag stays dead.** A served row's tag remained in `snapshot.tags` after the line was deleted, but rebuilds only reserved the previous `rows`; new content that hashed to the dead tag could receive it and let a model silently edit a line it never saw. `SnapshotStore.rowsFor` now reserves every tag still authorized in `snapshot.tags` as well as the previous rows. At the full space this means deleting a served line does not free its tag for this session; only a rebuilt snapshot does.
+- **Two wording corrections:** `help` now says the text before `│` must be exactly 3 characters (the code does not truncate), and the full-space `E_TOO_LARGE` next says additions/replacements need another tool instead of advising a re-read that cannot free a tag.
+
 ## 0.3.8 — 2026-12-11
 
 **The plain read needed a sentence, not a better description.** 0.3.7 shipped `read({anchors: false})` with its reason in the parameter description — and two real models ignored it: 0 of 10 read-only prompts passed the flag. One `READ_GUIDELINES` line ("read: pass anchors: false when you will not edit what you read.") changed that to 12 of 22, and in 10 edit runs it cost one plain read, which `E_UNKNOWN`'s `next` repaired with a second, anchored read. The line adds 15 resident tokens (521 against 506, 67 over the built-in pair).

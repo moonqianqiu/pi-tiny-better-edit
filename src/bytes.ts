@@ -285,7 +285,11 @@ export async function statFile(abs: string): Promise<FileStat> {
 	};
 }
 
-/** temp file + fsync + rename, so a reader never sees a half-written file. */
+/** temp file + fsync + rename, so a reader never sees a half-written file.
+ *  Metadata contract: only `mode & 0o777` is carried over. owner/group,
+ *  setuid/setgid/sticky, ACLs and xattrs are not preserved; on Windows the
+ *  temp file's inherited ACL wins. Atomicity is deliberately preferred over
+ *  cloning metadata. */
 export async function writeFileAtomic(abs: string, content: Buffer, mode: number): Promise<void> {
 	const directory = dirname(abs);
 	const temp = join(directory, `.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`);

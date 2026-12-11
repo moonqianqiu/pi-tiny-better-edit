@@ -9,7 +9,7 @@
 import type { Line } from "./bytes.ts";
 import { type AnchorRow, buildAnchorRows } from "./protocol.ts";
 
-/** Upper bound on remembered rows; least-recently-read files are dropped. */
+/** Upper bound on remembered rows/lines; least-recently-read files are dropped. */
 const MAX_ROWS = 400_000;
 const MAX_FILES = 64;
 /** Anchors kept per file across re-reads and edits; older ones are dropped first. */
@@ -23,6 +23,14 @@ export interface FileSnapshot {
 	rows: AnchorRow[];
 	tags: Map<string, AnchorRow>;
 	at: number;
+}
+
+/**
+ * What a snapshot costs against `MAX_ROWS`. A plain read past the anchor space
+ * stores no rows, but its lines still occupy memory.
+ */
+function weightOf(file: FileSnapshot): number {
+	return Math.max(file.rows.length, file.lines.length);
 }
 
 export class SnapshotStore {
@@ -79,7 +87,14 @@ export class SnapshotStore {
 	 * a whole file's anchors twice for one read is work nobody asked for.
 	 */
 	rowsFor(abs: string, lines: Line[]): AnchorRow[] {
-		return buildAnchorRows(lines, this.files.get(abs)?.rows);
+		const previous = this.files.get(abs);
+		if (!previous) return buildAnchorRows(lines);
+		// Reserve the previous generation's rows *and* every tag still authorized
+		// for this file. A deleted line no longer has a row, but the model may
+		// still hold its tag; reissuing it to new content would let that tag edit
+		// a line the model never saw. At the full space this means a session can
+		// delete but cannot add/replace until the snapshot is rebuilt.
+		return buildAnchorRows(lines, [...previous.rows, ...previous.tags.values()]);
 	}
 
 	/**
@@ -100,10 +115,10 @@ export class SnapshotStore {
 		return rows;
 	}
 
-	/** Total rows remembered, for the cap. */
+	/** Total weight remembered, for the cap. */
 	get rowCount(): number {
 		let total = 0;
-		for (const file of this.files.values()) total += file.rows.length;
+		for (const file of this.files.values()) total += weightOf(file);
 		return total;
 	}
 
@@ -116,15 +131,15 @@ export class SnapshotStore {
 	}
 
 	private evict(): void {
-		let rows = this.rowCount;
-		while (this.files.size > MAX_FILES || rows > MAX_ROWS) {
+		let count = this.rowCount;
+		while (this.files.size > MAX_FILES || count > MAX_ROWS) {
 			let oldest: FileSnapshot | undefined;
 			for (const file of this.files.values()) {
 				if (!oldest || file.at < oldest.at) oldest = file;
 			}
 			if (!oldest || this.files.size === 1) return;
 			this.files.delete(oldest.abs);
-			rows -= oldest.rows.length;
+			count -= weightOf(oldest);
 		}
 	}
 }

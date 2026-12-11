@@ -21,8 +21,17 @@ export interface DiffRender {
 /**
  * `afterRows` is built by the caller and used here as-is: the rows this diff
  * prints are the rows the edit stores, so they must be one build, not two.
+ * `beforeRows` is optional for the same reason: when the edit's snapshot still
+ * matches `before`, its tags are the ones the model is holding, and a fresh
+ * build can pin a colliding line differently.
  */
-export function renderDiff(before: Line[], after: Line[], afterRows: AnchorRow[], context = 1): DiffRender {
+export function renderDiff(
+	before: Line[],
+	after: Line[],
+	afterRows: AnchorRow[],
+	context = 1,
+	beforeRows?: readonly AnchorRow[],
+): DiffRender {
 	let prefix = 0;
 	while (prefix < before.length && prefix < after.length && before[prefix].text === after[prefix].text) prefix++;
 
@@ -38,7 +47,12 @@ export function renderDiff(before: Line[], after: Line[], afterRows: AnchorRow[]
 	const afterStart = Math.max(0, prefix - context);
 	const afterEnd = Math.min(after.length, after.length - suffix + context);
 
-	const beforeRows = buildAnchorRows(before);
+	// `beforeRows` is only usable when it covers the whole file: every printed
+	// `-` row indexes it by the line's position in `before`. A snapshot that
+	// carries fewer rows than lines (a file that outgrew the anchor space) must
+	// fall back to a build, which refuses cleanly if the file is still too large.
+	const servedBefore =
+		beforeRows && beforeRows.length === before.length ? beforeRows : buildAnchorRows(before);
 	const lines: string[] = [];
 	const visible: number[] = [];
 
@@ -55,7 +69,7 @@ export function renderDiff(before: Line[], after: Line[], afterRows: AnchorRow[]
 	// Three row printers, one per segment, so a call site never has to pass
 	// "which index into which array" alongside two positional booleans.
 	const lead = (i: number) => print(" ", i, afterRows[i], after[i].text, true);
-	const dead = (i: number) => print("-", i, beforeRows[i], before[i].text, false);
+	const dead = (i: number) => print("-", i, servedBefore[i], before[i].text, false);
 	const live = (i: number) => print("+", i, afterRows[i], after[i].text, true);
 	const room = () => {
 		if (budget > 0) {

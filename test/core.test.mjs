@@ -4,6 +4,7 @@ import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url);
 const { buildAnchorRows, isAnchor, renderRow, ANCHOR_LENGTH } = await jiti.import("../src/protocol.ts");
+const { SnapshotStore } = await jiti.import("../src/snapshot.ts");
 const { splitLines, joinLines, textToLines } = await jiti.import("../src/bytes.ts");
 const { applyEdits } = await jiti.import("../src/apply.ts");
 
@@ -128,6 +129,38 @@ test("the last line that still fits gets an anchor", () => {
 	const rows = buildAnchorRows(Array.from({ length: 32_768 }, (_, i) => line(`line ${i}`)));
 	assert.equal(rows.length, 32_768);
 	assert.equal(new Set(rows.map((row) => row.tag)).size, 32_768);
+});
+
+test("a full anchor space is rebuilt by lookup, not by searching for a free tag", () => {
+	// Re-reading is the common case, and at the limit `taken` starts full: a
+	// salted line cannot re-derive its tag by probing, because the first probe
+	// that belongs to someone else hits the "space is full" guard. The pin has
+	// to answer directly.
+	const lines = Array.from({ length: 32_768 }, (_, i) => line(`line ${i}`));
+	const first = buildAnchorRows(lines);
+	const again = buildAnchorRows(lines, first);
+	assert.deepEqual(
+		again.map((row) => row.tag),
+		first.map((row) => row.tag),
+	);
+});
+
+test("a deleted tag is not reissued to new content", () => {
+	const store = new SnapshotStore();
+	const lines = Array.from({ length: 32_768 }, (_, i) => line(`line ${i}`));
+	const first = store.rowsFor("a.ts", lines);
+	store.put({ abs: "a.ts", display: "a.ts", lines, rows: first, served: [0] });
+
+	const afterDelete = lines.slice(1);
+	const afterRows = store.rowsFor("a.ts", afterDelete);
+	store.put({ abs: "a.ts", display: "a.ts", lines: afterDelete, rows: afterRows, served: [] });
+
+	// `new 39747` hashes to the deleted first row's tag. Reissuing it would let
+	// a model still holding that tag edit a line it never saw.
+	assert.throws(
+		() => store.rowsFor("a.ts", [...afterDelete, line("new 39747")]),
+		(error) => error.code === "E_TOO_LARGE",
+	);
 });
 
 test("a rebuild keeps a tag for the same line and never hands it to other content", () => {

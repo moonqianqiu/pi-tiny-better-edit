@@ -16,7 +16,7 @@ import type { Line } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
 
 const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
-const ANCHOR_SPACE = ALPHABET.length ** 3; // 32,768
+export const ANCHOR_SPACE = ALPHABET.length ** 3; // 32,768
 export const ANCHOR_LENGTH = 3;
 const ANCHOR_PATTERN = new RegExp(`^[${ALPHABET}]{${ANCHOR_LENGTH}}$`);
 export const SEP = "\u2502"; // │
@@ -72,6 +72,11 @@ export function normalizeAnchor(value: string): string {
 	return value.trim().toLowerCase();
 }
 
+/** A pasted row is `HASH│content`; a diff's `+ ` marker is not part of the hash. */
+export function normalizeRowAnchor(value: string): string {
+	return normalizeAnchor(value.split(SEP)[0].replace(/^\+\s+/, ""));
+}
+
 /** What a tag names: the content, and which copy of it (`k`). */
 function identityOf(k: number, text: string): string {
 	return `${k}\u0000${text}`;
@@ -93,7 +98,7 @@ function claimTag(identity: string, taken: Map<string, string>): string {
 			throw new ToolError(
 				"E_TOO_LARGE",
 				`all ${ANCHOR_SPACE} anchors are taken, so this file cannot be re-anchored.`,
-				{ next: "Read it again in a fresh session, or use another tool for it." },
+				{ next: "At the full 32,768-tag space only deletions can be applied; use another tool for additions or replacements." },
 			);
 		}
 	}
@@ -115,6 +120,10 @@ function claimTag(identity: string, taken: Map<string, string>): string {
  * otherwise hand the old tag to different content and edit a line the model
  * never saw. Pinning the old identity makes such a tag salt to a fresh one
  * instead; unchanged lines match their identity and keep their tag.
+ *
+ * The pin is a lookup, not a search: at the full space every tag is taken, so
+ * re-deriving a salted tag by probing would hit the "space is full" guard
+ * before finding the tag this line already owns.
  */
 export function buildAnchorRows(lines: Line[], previous: readonly AnchorRow[] = []): AnchorRow[] {
 	if (lines.length > ANCHOR_SPACE) {
@@ -126,17 +135,23 @@ export function buildAnchorRows(lines: Line[], previous: readonly AnchorRow[] = 
 	}
 	const seen = new Map<string, number>();
 	const taken = new Map<string, string>();
-	for (const row of previous) taken.set(row.tag, identityOf(row.k, row.text));
+	const pinned = new Map<string, string>();
+	for (const row of previous) {
+		const identity = identityOf(row.k, row.text);
+		taken.set(row.tag, identity);
+		pinned.set(identity, row.tag);
+	}
 	const rows: AnchorRow[] = new Array(lines.length);
 	for (let i = 0; i < lines.length; i++) {
 		const text = lines[i].text;
 		const k = seen.get(text) ?? 0;
 		seen.set(text, k + 1);
+		const identity = identityOf(k, text);
 		rows[i] = {
 			index: i,
 			text,
 			k,
-			tag: claimTag(identityOf(k, text), taken),
+			tag: pinned.get(identity) ?? claimTag(identity, taken),
 			before: i === 0 ? null : lines[i - 1].text,
 			after: i === lines.length - 1 ? null : lines[i + 1].text,
 		};

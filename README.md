@@ -6,7 +6,7 @@
 
 `read` and `edit` for [pi](https://pi.dev), replaced by an anchor protocol: the model addresses a line by a 3-character hash instead of reproducing its old text, and every refusal comes back with the rows needed to retry.
 
-Both tools cost **521 tokens** of always-on prompt, against 454 for the built-in pair; 32 of those buy the plain-read escape hatch — 17 for the parameter, 15 for the one-line rule a real model needs before it takes it.
+Both tools cost **528 tokens** of always-on prompt, against 454 for the built-in pair; 32 of those buy the plain-read escape hatch — 17 for the parameter, 15 for the one-line rule a real model needs before it takes it — and 7 buy the `offset` type contract.
 
 ```
 y5r│        return 1;
@@ -37,7 +37,7 @@ The extension registers `read` and `edit` under their usual names, shadowing the
 ## read
 
 ```
-read({ path, offset?, limit?, help? })
+read({ path, offset?, limit?, anchors?, help? })
 ```
 
 ```
@@ -48,7 +48,7 @@ d2x│export function total(items) {
 ```
 
 - The 3 characters before `│` are the anchor. No line numbers: an anchor is the address, so nothing rots when lines shift.
-- `offset` is 1-based and also accepts an anchor.
+- `offset`: a JSON number is a 1-based line; a string is always a 3-character anchor. A full row works too — a leading `+ ` diff marker is ignored; the text before `│` must be exactly 3 characters.
 - 2000 lines / 50 KB cap with a continuation hint; a single oversized line keeps its anchor and is replaced as a placeholder.
 - Images come back as attachments, fitted to the model's own limits (an oversized one is resized and the row says by how much; a model that cannot see images still gets the file). Binary, directories, and UTF-16/32 are refused.
 
@@ -69,7 +69,7 @@ edited src/cart.ts (-1 +1)
 - `text` is content joined by `\n`; empty `text` deletes. `at: "before" | "after"` inserts instead of replacing.
 - All edits in one call are resolved against the state you read, then applied bottom-up or not at all. Overlaps are refused before anything is written.
 - The diff carries fresh anchors, so a chained edit needs no second read.
-- `undo: true` reverts this session's last edit of that file, refused if the file changed since.
+- `undo: true` reverts this session's last edit of that file, refused if the file changed since. Undo records are session-local and bounded (64 files / 64MB); older files can lose their undo, while the edit that just succeeded is always kept.
 
 ## When something is wrong
 
@@ -100,7 +100,7 @@ Real tokenizer, real tool executions — not character estimates:
 
 | | this plugin | built-in |
 |---|---:|---:|
-| resident prompt (read + edit) | **521** | 454 |
+| resident prompt (read + edit) | **528** | 454 |
 | `read`, 173-line file | 2,336 | 1,764 |
 | `read`, 173-line file, `anchors: false` | 1,774 | 1,764 |
 | `edit` args, one line | 47 | 71 |

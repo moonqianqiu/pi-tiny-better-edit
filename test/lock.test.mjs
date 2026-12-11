@@ -76,19 +76,33 @@ test("a lock left behind by a dead process is stolen", async () => {
 	await removeDir(dir);
 });
 
-test("a holder whose lock was stolen does not delete the new holder's lock", async () => {
+test("a live holder past stale is not stolen", async () => {
 	const { dir, file } = await workspace();
-	const stale = await acquireFileLock(file, { staleMs: 60_000 });
-	// Age the lock file, then let a second caller steal it. The first holder is
-	// still alive — it just took longer than `staleMs` — and its release must not
-	// unlink a lock that now belongs to someone else.
+	const release = await acquireFileLock(file, { staleMs: 60_000 });
+	// The holder is alive; only the lock's age suggests abandonment.
 	const old = new Date(Date.now() - 60_000);
 	await utimes(lockPathFor(file), old, old);
-	const next = await acquireFileLock(file, { staleMs: 1_000 });
-	await stale();
-	assert.ok(await readFile(lockPathFor(file), "utf-8"), "the new holder's lock must still exist");
-	await next();
-	await assert.rejects(() => stat(lockPathFor(file)), /ENOENT/);
+	try {
+		await assert.rejects(
+			withFileLock(file, async () => {}, { timeoutMs: 80, staleMs: 1_000 }),
+			(error) => error.code === "E_IO" && /lock: TIMEOUT/.test(error.message),
+		);
+	} finally {
+		await release();
+	}
+	await removeDir(dir);
+});
+
+test("release does not delete a lock whose token changed", async () => {
+	const { dir, file } = await workspace();
+	const release = await acquireFileLock(file);
+	const path = lockPathFor(file);
+	const held = JSON.parse(await readFile(path, "utf-8"));
+	// Another process replaced the lock contents; our release must leave it alone.
+	await writeFile(path, JSON.stringify({ ...held, token: "not-ours" }));
+	await release();
+	assert.ok((await stat(path)).isFile(), "the replacement lock must still exist");
+	await rm(path, { force: true });
 	await removeDir(dir);
 });
 

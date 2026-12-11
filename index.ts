@@ -7,13 +7,14 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { type UndoRecord, createEditTool } from "./src/edit.ts";
+import { createEditTool } from "./src/edit.ts";
 import { createReadTool } from "./src/read.ts";
 import { SnapshotStore } from "./src/snapshot.ts";
+import { UndoStore } from "./src/undo.ts";
 
 export default function (pi: ExtensionAPI): void {
 	const snapshots = new SnapshotStore();
-	const undoRecords = new Map<string, UndoRecord>();
+	const undoRecords = new UndoStore();
 
 	pi.registerTool(createReadTool(snapshots) as never);
 	pi.registerTool(createEditTool(snapshots, undoRecords) as never);

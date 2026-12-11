@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstat, symlink, writeFile } from "node:fs/promises";
+import { appendFile, lstat, realpath, symlink, truncate, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
@@ -7,6 +7,7 @@ import { anchorOf, plain, rowsOf, workspace } from "./helpers.mjs";
 
 const jiti = createJiti(import.meta.url);
 const { buildAnchorRows } = await jiti.import("../src/protocol.ts");
+const { MAX_FILE_BYTES } = await jiti.import("../src/bytes.ts");
 
 test("an anchor keeps its line when a colliding line is added above it", async () => {
 	// `line 18` and `line 141` land on the same 3-character tag (`qez`): a birthday
@@ -23,8 +24,11 @@ test("an anchor keeps its line when a colliding line is added above it", async (
 		await writeFile(ws.file, "line 141\nline 18\n", "utf-8");
 		const rows = rowsOf(await ws.read({ path: "a.ts" }));
 		assert.equal(anchorOf(rows[1]), held, "the line the model holds keeps its tag");
-		await ws.edit({ path: "a.ts", edits: [{ from: held, text: "LINE 18" }] });
+		const result = await ws.edit({ path: "a.ts", edits: [{ from: held, text: "LINE 18" }] });
 		assert.equal(await ws.text(), "line 141\nLINE 18\n", "and the tag still edits that line");
+		// The removed row must show the tag the model actually holds, not a tag
+		// freshly derived from `before` with the collision resolved the other way.
+		assert.match(plain(result), new RegExp(`- ${held}\\u2502line 18`));
 	} finally {
 		await ws.cleanup();
 	}
@@ -118,6 +122,135 @@ test("a plain read pages like an anchored one", async () => {
 	}
 });
 
+test("a plain read can read past the anchor space, an anchored one cannot", async () => {
+	// `anchors: false` exists for reading code without paying for addresses. The
+	// anchor space is a limit on what can be addressed, not on what can be read:
+	// building rows here would reject the file before the first page was chosen.
+	const lines = Array.from({ length: 33_000 }, (_, i) => `line ${i + 1}`);
+	const ws = await workspace(`${lines.join("\n")}\n`);
+	try {
+		const read = await ws.read({ path: "a.ts", limit: 2, anchors: false });
+		assert.match(read.content[0].text, /^a\.ts · lines 1-2 of 33000 · no anchors\nline 1\nline 2\n\n/);
+		assert.equal(rowsOf(read).length, 0);
+
+		await assert.rejects(
+			() => ws.read({ path: "a.ts" }),
+			(err) => err.code === "E_TOO_LARGE" && /32768/.test(err.message),
+		);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a plain read past the anchor space leaves no rows behind", async () => {
+	// A snapshot's rows belong to its lines. Inheriting the previous generation's
+	// rows would pin tags for lines that are gone (taking space out of a full
+	// anchor pool) and hand the diff an array too short for the file it prints.
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		await ws.read({ path: "a.ts" });
+		const grown = Array.from({ length: 33_000 }, (_, i) => `line ${i}`);
+		await appendFile(ws.file, grown.join("\n") + "\n");
+
+		await ws.read({ path: "a.ts", limit: 1, anchors: false });
+		const snapshot = ws.snapshots.get(await realpath(ws.file));
+		assert.ok(snapshot, "the plain read still refreshes the snapshot");
+		assert.equal(snapshot.lines.length, 33_003);
+		assert.equal(snapshot.rows.length, 0, "rows must be rows for the lines stored with them");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a file at the anchor-space limit can be read again and lose a line", async () => {
+	// Every tag is taken at the limit, so a rebuild must answer from the pin
+	// instead of probing for a free tag. This is the difference between a file
+	// that can be read once and one that can be worked on.
+	const lines = Array.from({ length: 32_768 }, (_, i) => `line ${i}`);
+	const ws = await workspace(`${lines.join("\n")}\n`);
+	try {
+		const first = await ws.read({ path: "a.ts", limit: 1 });
+		const again = await ws.read({ path: "a.ts", limit: 1 });
+		assert.match(plain(first), /^a\.ts · lines 1-1 of 32768\n/);
+		assert.match(plain(again), /^a\.ts · lines 1-1 of 32768\n/, "a rebuild keeps every tag it owns");
+
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rowsOf(again)[0]), text: "" }] });
+		assert.ok((await ws.text()).startsWith("line 1\nline 2\n"));
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("an edit that needs rows for a file past the anchor space writes nothing", async () => {
+	// The model may still hold anchors from before the file grew. Rendering the
+	// `-` rows needs a tag for every dead line, so a file this size cannot be
+	// diffed — the refusal has to come before the write, not after it.
+	const lines = Array.from({ length: 32_766 }, (_, i) => `line ${i}`);
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await appendFile(ws.file, lines.join("\n") + "\n");
+		// A plain read refreshes the snapshot to the grown file and keeps the tags
+		// the model already holds; it stores no rows, because none can be built.
+		await ws.read({ path: "a.ts", limit: 1, anchors: false });
+
+		const before = await ws.text();
+		await assert.rejects(
+			() =>
+				ws.edit({
+					path: "a.ts",
+					edits: [{ from: anchorOf(rows[0]), to: anchorOf(rows[2]), text: "" }],
+				}),
+			(err) => err.code === "E_TOO_LARGE",
+		);
+		assert.equal(await ws.text(), before, "the refusal wrote nothing");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a string offset is an anchor; a line number is a JSON number", async () => {
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const fromAnchor = await ws.read({ path: "a.ts", offset: anchorOf(rows[1]), limit: 1 });
+		assert.match(plain(fromAnchor), /^a\.ts · lines 2-2 of 3\n/);
+
+		await assert.rejects(
+			() => ws.read({ path: "a.ts", offset: "2" }),
+			(err) => err.code === "E_UNKNOWN" && /JSON number/.test(err.message),
+		);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("an anchor from another file is E_FOREIGN when used as a read offset", async () => {
+	// Re-reading this file cannot produce that tag, so the retry advice has to be
+	// the same one `edit` gives: use this file's own rows.
+	const ws = await workspace("one\ntwo\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await writeFile(join(ws.dir, "b.ts"), "other\n");
+		await ws.read({ path: "b.ts" });
+		await assert.rejects(
+			() => ws.read({ path: "b.ts", offset: anchorOf(rows[0]) }),
+			(err) => err.code === "E_FOREIGN" && /a\.ts/.test(err.message),
+		);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a one-line file is counted in the singular", async () => {
+	const ws = await workspace("only\n");
+	try {
+		assert.match(plain(await ws.read({ path: "a.ts" })), /^a\.ts · 1 line\n/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("read then edit by anchor, then chain without re-reading", async () => {
 	const ws = await workspace("const a = 1;\nconst b = 2;\n");
 	try {
@@ -201,6 +334,50 @@ test("editing without reading is refused", async () => {
 	const ws = await workspace("a\n");
 	try {
 		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: "abc", text: "b" }] }), /E_UNKNOWN/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("an edit accepts a row pasted as its anchor", async () => {
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		const row = rowsOf(await ws.read({ path: "a.ts" }))[1];
+		await ws.edit({ path: "a.ts", edits: [{ from: row, text: "TWO" }] });
+		assert.equal(await ws.text(), "one\nTWO\nthree\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a diff's + row is accepted as an anchor by read and edit", async () => {
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const result = await ws.edit({ path: "a.ts", edits: [{ from: rows[1], text: "TWO" }] });
+		const plus = plain(result)
+			.split("\n")
+			.find((line) => line.startsWith("+ "));
+		assert.ok(plus, "the diff carries a + row");
+
+		const view = await ws.read({ path: "a.ts", offset: plus, limit: 1 });
+		assert.match(plain(view), /^a\.ts · lines 2-2 of 3\n/);
+		await ws.edit({ path: "a.ts", edits: [{ from: plus, text: "TWO!" }] });
+		assert.equal(await ws.text(), "one\nTWO!\nthree\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("an edit after the file is deleted is E_NOT_FOUND, not E_IO", async () => {
+	const ws = await workspace("one\ntwo\n");
+	try {
+		const row = rowsOf(await ws.read({ path: "a.ts" }))[0];
+		await unlink(ws.file);
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: anchorOf(row), text: "ONE" }] }),
+			(err) => err.code === "E_NOT_FOUND" && /no longer exists/.test(err.message),
+		);
 	} finally {
 		await ws.cleanup();
 	}
@@ -325,6 +502,21 @@ test("text with a NUL byte is refused, so the file cannot become binary", async 
 	}
 });
 
+test("an edit refuses a file that became binary after it was read", async () => {
+	const ws = await workspace("a\nb\nc\n");
+	try {
+		const first = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
+		await writeFile(ws.file, "a\nb\nc\0\n");
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: first, text: "A" }] }),
+			(err) => err.code === "E_BAD_SHAPE" && /binary file/.test(err.message),
+		);
+		assert.equal(await ws.text(), "a\nb\nc\0\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("limit follows slice semantics, and an empty page is refused", async () => {
 	const ws = await workspace("a\nb\nc\n");
 	try {
@@ -405,6 +597,23 @@ test("undo restores the previous bytes", async () => {
 		assert.equal(await ws.text(), "A\r\nb\r\n");
 		await ws.edit({ path: "a.ts", undo: true });
 		assert.equal(await ws.text(), "a\r\nb\r\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("undo refuses a file that has grown past the read limit instead of loading it", async () => {
+	const ws = await workspace("a\nb\nc\n");
+	try {
+		const first = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
+		await ws.edit({ path: "a.ts", edits: [{ from: first, text: "A" }] });
+
+		// Sparse: this costs no disk, but reading it would cost 100MB of memory.
+		await truncate(ws.file, MAX_FILE_BYTES + 1);
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", undo: true }),
+			(err) => err.code === "E_TOO_LARGE",
+		);
 	} finally {
 		await ws.cleanup();
 	}

@@ -108,9 +108,10 @@ const call = (tool, params) => tool.execute("id", params, undefined, undefined, 
 const { SnapshotStore } = await jiti.import(join(ROOT, "src/snapshot.ts"));
 const { createReadTool } = await jiti.import(join(ROOT, "src/read.ts"));
 const { createEditTool } = await jiti.import(join(ROOT, "src/edit.ts"));
+const { UndoStore } = await jiti.import(join(ROOT, "src/undo.ts"));
 const store = new SnapshotStore();
 const ourRead = createReadTool(store);
-const ourEdit = createEditTool(store, new Map());
+const ourEdit = createEditTool(store, new UndoStore());
 
 const textOf = (result) => (result?.content ?? []).map((block) => block.text ?? "").join("\n");
 
