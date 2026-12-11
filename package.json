@@ -1,6 +1,6 @@
 {
   "name": "pi-tiny-better-edit",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "type": "module",
   "description": "Lean hash-anchored read/edit tools for pi: 3-char anchors, fail-closed recovery, 489 tokens of always-on prompt.",
   "license": "MIT",
@@ -34,6 +34,7 @@
     "test": "node --test test/*.test.mjs",
     "check": "npm run typecheck && npm test",
     "audit": "node scripts/token-audit.mjs",
+    "probe:flags": "node scripts/flag-probe.mjs",
     "prefixes": "node scripts/prefix-cost.mjs",
     "ab": "node scripts/ab.mjs",
     "e2e": "node scripts/e2e.mjs",

@@ -20,7 +20,14 @@ export const READ_DESCRIPTION = [
 
 export const READ_SNIPPET = "Read a file as HASH\u2502content rows that edit can anchor on";
 
-export const READ_GUIDELINES: string[] = [];
+/**
+ * The flag lives in the schema; this line is what makes a model take it. Measured
+ * with `npm run probe:flags` on two models: schema description alone, 0 of 10
+ * read-only prompts used it; with this line, 11 of 18 did, and 1 of 8 edit prompts
+ * read plain first — repaired by `E_UNKNOWN`'s next at the cost of one read.
+ * 15 resident tokens; without it the escape hatch is dead weight (docs/risks.md).
+ */
+export const READ_GUIDELINES: string[] = ["read: pass anchors: false when you will not edit what you read."];
 
 export const EDIT_DESCRIPTION = [
 	"Replace lines `from`..`to` with `text` (inclusive; `to` defaults to `from`; empty or omitted `text` deletes).",

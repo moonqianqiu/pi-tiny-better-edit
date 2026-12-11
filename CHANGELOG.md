@@ -2,6 +2,14 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.3.8 — 2026-12-11
+
+**The plain read needed a sentence, not a better description.** 0.3.7 shipped `read({anchors: false})` with its reason in the parameter description — and two real models ignored it: 0 of 10 read-only prompts passed the flag. One `READ_GUIDELINES` line ("read: pass anchors: false when you will not edit what you read.") changed that to 11 of 18, and in 8 edit runs it cost one plain read, which `E_UNKNOWN`'s `next` repaired with a second, anchored read. The line adds 15 resident tokens (521 against 506, 67 over the built-in pair).
+
+- **The measurement ships with it.** `npm run probe:flags` runs three prompts (explain, find, edit) against one file, records what each read call carried, and reports whether the edit landed. Counts and caveats in [bench.md](docs/bench.md); the two models were `sensenova-6.8-flash-lite` and `deepseek-flash`.
+- **Design and records say why the 15 tokens are not optional**: [design.md](docs/design.md) §6.1 attributes them and §6.3 states that the parameter alone was taken zero times; [decisions.md](docs/decisions.md) records the choice and the reversal triggers (misfire above 1/4 of edit tasks, or adoption below 1/4 of read-only ones); [risks.md](docs/risks.md) watches both.
+- `docs/development.md` lists the new script; READMEs state what the 32 tokens buy.
+
 ## 0.3.7 — 2026-12-11
 
 **A read can now decline its anchors.** `read({anchors: false})` returns plain lines — the built-in's shape — for the reads where nothing will be edited: understanding a project, checking what a file does, skimming before a decision. The rows it prints carry no tag and are not served, so they cannot be edited; when an edit does follow, the model re-reads the window it wants (a few lines, roughly 40 tokens) and edits that. The flag costs 17 tokens of resident prompt (506 against 489), and it removes the per-row tax that used to be unconditional: 2,336 → 1,774 on the 173-line fixture, ten tokens over the built-in.

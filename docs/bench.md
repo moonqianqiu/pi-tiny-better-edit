@@ -2,7 +2,7 @@
 
 Two measurements: what the tools cost in tokens (real tokenizer, real executions), and what a real model spends to finish a task (five tasks, five runs each). Both are reproducible from this repository. Everything here is a point estimate from a small sample — read the caveats before quoting a number.
 
-The headline is in the [README](../README.md): **506 resident tokens against 454**, and **−22% total** across the five-task suite. The rest of this file is how those two numbers were made.
+The headline is in the [README](../README.md): **521 resident tokens against 454**, and **−22% total** across the five-task suite. The rest of this file is how those two numbers were made.
 
 ## 1. Resident prompt and payload
 
@@ -12,7 +12,7 @@ The input is frozen: [`scripts/fixtures/bench.ts`](../scripts/fixtures/bench.ts)
 
 | | this plugin | built-in |
 |---|---:|---:|
-| resident prompt (read + edit) | **506** | 454 |
+| resident prompt (read + edit) | **521** | 454 |
 | `read`, 173-line file | 2,336 | 1,764 |
 | `read`, 173-line file, `anchors: false` | 1,774 | 1,764 |
 | `edit` args, one line | 47 | 71 |
@@ -49,6 +49,17 @@ The last three rows are simulations of those prefix *shapes* on this file, with 
 - **The other anchor plugins pay the same bill.** `pi-better-edit` prints a 4-character anchor and `│` on every row with no opt-out (it saves by reading fewer rows: `windows`, `outline`); `edit-pro` prints 5 characters per row and budgets three tokens for each `anchor│` unit; `pi-hashline-edit` prints `line#hash:` — a line number *and* a hash, the most expensive shape here — with a `raw` escape for plain content. Two let you decline anchors outright: `criogaid` (`read({anchors: false})`) and this plugin since 0.3.7, both documented as saving "about a third of the tokens", which is the 29.5% above; in both, the plain rows must be read again with anchors before they can be edited.
 
 So the read-side tax is not an implementation accident: it is what this class of tool costs, and there is no version of it where a read is both cheap and immediately editable. Whether it pays for itself is the next section.
+
+### Does a model take the plain read?
+
+0.3.7 shipped `read({anchors: false})` with its reason in the parameter description. Real models did not notice it. `npm run probe:flags` asks three prompts against a 45-line file — two read-only, one edit — and records what the read calls carried:
+
+| configuration | read-only runs that passed `anchors: false` | edit runs that read plain |
+|---|---:|---:|
+| schema description only | 0 / 10 | 0 / 2 |
+| plus one `READ_GUIDELINES` line | 11 / 18 | 1 / 8 |
+
+Two models (`sensenova-6.8-flash-lite`, `deepseek-flash`), one run per prompt per round: these are counts from small samples, not rates with tight error bars. The direction is the finding — a parameter description is not where a model decides arguments; a line in the tool's always-on guidelines is. The single edit misfire is survivable by construction: a plain read serves no anchors, `E_UNKNOWN` says to read again, and that run still finished, one read later. Without the guideline the flag is never taken and its 17 tokens buy nothing.
 
 ## 2. A real model, five tasks
 
