@@ -35,10 +35,16 @@ jobs:
       - run: npm ci
       - run: npm run check
 
-  # One platform only: this spawns pi as a real process, and the paths it
-  # exercises are already covered on both OSes by the unit tests above.
+  # Both platforms: this spawns pi as a real process, and Windows is where a
+  # spawn, a path separator, or a CRLF in a fixture would fail in a way the
+  # unit tests — which run in-process — cannot see. It passed on a Windows
+  # desktop before this job was added, so the job is a guard, not a hope.
   e2e:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: fetch
         shell: bash
@@ -64,5 +70,5 @@ jobs:
       - name: e2e against the latest pi
         run: |
           npm install --no-save @earendil-works/pi-coding-agent@latest
-          ./node_modules/.bin/pi --version
+          npx --no-install pi --version
           npm run e2e
