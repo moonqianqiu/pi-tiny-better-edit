@@ -383,6 +383,35 @@ test("an edit after the file is deleted is E_NOT_FOUND, not E_IO", async () => {
 	}
 });
 
+test("a deleted file behind a path alias is still E_NOT_FOUND", async (t) => {
+	const ws = await workspace("one\ntwo\n");
+	const aliasDir = `${ws.dir}-alias`;
+	let linked = false;
+	try {
+		await symlink(ws.dir, aliasDir, process.platform === "win32" ? "junction" : "dir");
+		linked = true;
+	} catch (error) {
+		const code = error.code;
+		if (code === "EPERM" || code === "EACCES" || code === "ENOSYS" || code === "EBADF") {
+			t.skip(`path aliases unavailable here: ${code}`);
+			return;
+		}
+		throw error;
+	}
+	try {
+		const aliasFile = join(aliasDir, "a.ts");
+		const row = rowsOf(await ws.read({ path: aliasFile }))[0];
+		await unlink(ws.file);
+		await assert.rejects(
+			() => ws.edit({ path: aliasFile, edits: [{ from: anchorOf(row), text: "ONE" }] }),
+			(err) => err.code === "E_NOT_FOUND" && /no longer exists/.test(err.message),
+		);
+	} finally {
+		if (linked) await unlink(aliasDir);
+		await ws.cleanup();
+	}
+});
+
 test("CRLF files keep CRLF and never gain a stray CR", async () => {
 	const ws = await workspace("a\r\nb\r\n");
 	try {

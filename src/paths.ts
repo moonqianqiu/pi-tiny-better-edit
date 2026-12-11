@@ -6,7 +6,7 @@
 
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, normalize, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
@@ -32,14 +32,21 @@ export function resolvePath(input: string, cwd: string): string {
  * first also means a link and its target share one lock key and one snapshot
  * key, so anchors read through either path stay valid.
  *
- * A path that does not exist yet keeps its own name — `read` reports it missing,
- * and a write that would create it should land where the model said.
+ * A missing target cannot be realpath'd. Resolve its parent instead and keep the
+ * basename, so the fallback key still matches the key a read stored while the
+ * file existed. Without this, deleting a file behind a short-name or junction
+ * path changes the key and turns the edit into E_UNKNOWN instead of E_NOT_FOUND.
+ * If the parent is missing too, keep the given absolute path.
  */
 export async function realPath(abs: string): Promise<string> {
 	try {
 		return await realpath(abs);
 	} catch {
-		return abs;
+		try {
+			return join(await realpath(dirname(abs)), basename(abs));
+		} catch {
+			return abs;
+		}
 	}
 }
 
