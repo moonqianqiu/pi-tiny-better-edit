@@ -34,6 +34,7 @@
     "test": "node --test test/*.test.mjs",
     "check": "npm run typecheck && npm test",
     "audit": "node scripts/token-audit.mjs",
+    "prefixes": "node scripts/prefix-cost.mjs",
     "ab": "node scripts/ab.mjs",
     "e2e": "node scripts/e2e.mjs",
     "prepublishOnly": "npm run check"

@@ -29,6 +29,26 @@ Reading costs **+3.3 tokens per line**, because three characters plus `│` trav
 
 Anchor strings are hashes, so their token counts wobble by a couple; the figures are rounded. The break-even is one look back per three edits — which is what usually happens, because the built-in's success message is `Successfully replaced 1 block(s).` and its failure message is `Could not find the exact text...`, and neither tells the model anything.
 
+### What the per-row address costs, and what the alternatives would
+
+The reading tax deserves to be pinned against the shapes it is usually compared to. `npm run prefixes` renders [`scripts/fixtures/bench-74.sh`](../scripts/fixtures/bench-74.sh) — a 74-line shell script — five ways with the same tokenizer `npm run audit` uses:
+
+| prefix shape (74 lines) | tokens | over plain | per line |
+|---|---:|---:|---:|
+| plain, what the built-in `read` serves | 591 | — | — |
+| **this plugin: 3-char base32 + `│`** | **838** | **+247** | **3.34** |
+| 5-char anchor + `│`, `edit-pro`'s shape | 879 | +288 | 3.89 |
+| `line#hash:`, `pi-hashline-edit`'s shape | 917 | +326 | 4.41 |
+| line numbers only | 762 | +171 | 2.31 |
+
+The last three rows are simulations of those prefix *shapes* on this file, with made-up anchor strings: they price the shape, not another plugin's actual output. Three things follow.
+
+- **Anchors are 29.5% of that read.** A 74-line file pays 247 tokens to make every row addressable; 500 lines pays about 1,670, not 3,000.
+- **Line numbers are the cheapest address there is, and they are not free.** A gutter of digits pays 2.31 tokens per row — 70% of what anchors cost — and the built-in `read` does not print one: `selectLinesFromBuffer` joins the lines and returns them. The built-in `edit` matches text, so "just use line numbers" is a different protocol, not a cheaper version of this one. What digits would save is roughly 1 token per line; what they cost is the failure mode this plugin exists for.
+- **The other anchor plugins pay the same bill.** `pi-better-edit` prints a 4-character anchor and `│` on every row with no opt-out (it saves by reading fewer rows: `windows`, `outline`); `edit-pro` prints 5 characters per row and budgets three tokens for each `anchor│` unit; `pi-hashline-edit` prints `line#hash:` — a line number *and* a hash, the most expensive shape here — with a `raw` escape for plain content. The one plugin that lets you decline anchors is `criogaid` (`read({anchors: false})`), documented as saving "about a third of the tokens", which is the 29.5% above; it also has to be asked again with anchors before it can edit a row.
+
+So the read-side tax is not an implementation accident: it is what this class of tool costs, and there is no version of it where a read is both cheap and immediately editable. Whether it pays for itself is the next section.
+
 ## 2. A real model, five tasks
 
 pi 1.8.0 with `read`/`edit` as the only tools, five runs per cell, counting every prompt token the model actually received (`input + cacheRead`, because this gateway's prefix caching reports hits erratically). Median of the five runs:
@@ -90,6 +110,7 @@ That is the honest framing of this tool: **it is roughly the built-in at the sam
 
 ```sh
 npm run audit                 # table 1, needs no network
+npm run prefixes              # the per-row prefix table, needs no network
 npm run ab --runs 5           # table 2, spends real tokens
 npm run ab --task stale --mode plugin --runs 3   # narrow to one cell
 AB_DEBUG=outliers npm run ab  # keep the transcript of failures and >2-call runs

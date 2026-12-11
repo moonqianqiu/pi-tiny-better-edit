@@ -17,6 +17,7 @@ Guessing tends to produce a third behaviour nobody else has, which is worse than
 ```sh
 npm run check      # tsc --noEmit + node --test test/*.test.mjs
 npm run audit      # token table: real tokenizer, real tool runs, no network
+npm run prefixes   # what a per-row address costs, against the shapes others print
 npm run ab         # real model, both modes, 5 runs per task
 npm run e2e        # real pi, scripted model: read → edit, stale repair, chained edit
 ```
