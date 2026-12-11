@@ -1,6 +1,6 @@
 /**
  * The manual. Never in the system prompt; only returned when the model asks
- * with `help: true`, or when a human runs the extension's slash command.
+ * with `help: true`.
  */
 export function renderHelp(): string {
 	return `# pi-tiny-better-edit
@@ -42,11 +42,11 @@ Returns \`<path> · <n> lines\` then one row per line:
 
 ## Anchors
 
-    anchor = 3 lowercase base32 chars = H(line content, occurrence index among identical lines)
+    anchor = 3 lowercase base32 chars = H(salt, occurrence index, line content)
 
 - Lowercase \`0-9 a-z\` minus \`i l o u\`; case is ignored on input.
 - Identical lines get different anchors, so every \`}\` is addressable.
-- An unchanged line keeps its anchor when other lines move; the edit rebases silently.
+- An unchanged line keeps its anchor when unrelated lines move; the edit rebases silently. If a duplicate group changes size, the whole group retires rather than letting an old tag slide onto another copy; if its size stays but a member was replaced, the group must still match row-for-row or it retires.
 - A changed line fails closed: the error carries the current row and a fresh anchor.
 - Anchors are scoped to one session and one file. A restart means reading again.
 
@@ -71,9 +71,10 @@ Returns \`<path> · <n> lines\` then one row per line:
 ## Bytes
 
 - Line endings are per line and copied from the file: CRLF stays CRLF, LF stays LF, mixed stays mixed.
-- A file that ends without a newline still ends without one.
+  Inserting after the last line preserves whether it was terminated; deleting the last line removes that line and its terminator.
 - BOM is stripped for display and preserved on write.
-- GBK files are read as Chinese and written back as GBK; the read header says \`· GBK, no emoji\`.
+- GBK files that survive a byte-for-byte round trip are read as Chinese and written back as GBK; the read header says \`· GBK, no emoji\`.
+  A GBK file that does not round-trip, or a UTF-8 BOM over a GBK body, is shown with \`not UTF-8\` / \`BOM · not UTF-8\` and edit refuses with the reason.
   A character GBK has no bytes for (emoji, most scripts beyond Chinese/ASCII) is refused,
   never re-encoded: the file's encoding is a fact about the file, not a parameter.
 - Bytes that are neither UTF-8 nor GBK can be read but not edited.

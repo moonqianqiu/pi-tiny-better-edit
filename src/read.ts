@@ -15,11 +15,11 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { assertEditableEncoding, assertSizeWithinLimit, decodeBytes, statFile, withVirtualEmptyLine } from "./bytes.ts";
-import { ToolError } from "./errors.ts";
+import { ToolError, renderUnknown } from "./errors.ts";
 import { renderHelp } from "./help.ts";
 import { displayPath, realPath, resolvePath } from "./paths.ts";
 import { READ_DESCRIPTION, READ_GUIDELINES, READ_SNIPPET, readSchema } from "./prompt.ts";
-import { ANCHOR_SPACE, clipLine, normalizeRowAnchor, renderRow } from "./protocol.ts";
+import { ANCHOR_SPACE, type AnchorRow, clipLine, normalizeRowAnchor, renderRow } from "./protocol.ts";
 import type { SnapshotStore } from "./snapshot.ts";
 
 const MAX_LINES = 2000;
@@ -98,7 +98,7 @@ async function readFileAsRows(
 	const display = displayPath(given, cwd);
 	const abs = await realPath(given);
 
-	const info = await statFile(abs).catch((error: NodeJS.ErrnoException) => {
+	const info = await statFile(abs, display).catch((error: NodeJS.ErrnoException) => {
 		if (error.code === "ENOENT") throw new ToolError("E_NOT_FOUND", `${display} does not exist.`);
 		throw error;
 	});
@@ -115,7 +115,7 @@ async function readFileAsRows(
 	assertEditableEncoding(buffer, display);
 	if (buffer.includes(0)) {
 		throw new ToolError("E_BAD_SHAPE", `${display} is a binary file.`, {
-			next: "Use bash (sed, head) if you need bytes from it.",
+			next: "Use a shell tool (sed/head, or PowerShell Get-Content) if you need bytes from it.",
 		});
 	}
 
@@ -128,10 +128,27 @@ async function readFileAsRows(
 	// to find one. On smaller files the rows are built even when nothing is served:
 	// they are the previous generation the next rebuild pins, and dropping them
 	// would let a colliding line take a tag the model already holds.
-	const rows =
-		anchors || typeof offset === "string" || lines.length <= ANCHOR_SPACE
-			? snapshots.rowsFor(abs, lines)
-			: [];
+	//
+	// A plain read is the escape hatch, including when the file is small but its
+	// historical tag pool is full and a changed line cannot get a new tag. In
+	// that case, print the page and leave the old snapshot untouched: failing the
+	// read would take away the only way to inspect the file.
+	let rows: AnchorRow[] = [];
+	let refreshSnapshot = true;
+	const needsRows = anchors || typeof offset === "string" || lines.length <= ANCHOR_SPACE;
+	if (needsRows) {
+		try {
+			rows = snapshots.rowsFor(abs, lines);
+		} catch (error) {
+			const plainNumeric = !anchors && typeof offset !== "string";
+			if (!plainNumeric || !(error instanceof ToolError) || error.code !== "E_TOO_LARGE") throw error;
+			// Do not `put` rows: [] below. That would revoke every tag the model
+			// already holds for this file, including tags for lines that are still
+			// present. The page is still readable; the next anchored read can try
+			// again once the file is small enough.
+			refreshSnapshot = false;
+		}
+	}
 
 	let start = 0;
 	if (typeof offset === "string") {
@@ -152,7 +169,7 @@ async function readFileAsRows(
 		start = Math.max(0, Math.floor(offset) - 1);
 	}
 	if (start >= lines.length) {
-		throw new ToolError("E_BAD_SHAPE", `offset ${offset} is beyond end of file (${linesLabel(lines.length)} total).`, {
+		throw new ToolError("E_BAD_SHAPE", `offset ${offset} is beyond end of file (${linesLabel(empty ? 0 : lines.length)} total).`, {
 			next: "Read without an offset, or use a line inside the file.",
 		});
 	}
@@ -176,7 +193,7 @@ async function readFileAsRows(
 	if (requested <= 0) {
 		throw new ToolError(
 			"E_BAD_SHAPE",
-			`limit ${limit} from offset ${offset ?? 1} would serve no lines (${linesLabel(lines.length)} total).`,
+			`limit ${limit} from offset ${offset ?? 1} would serve no lines (${linesLabel(empty ? 0 : lines.length)} total).`,
 			{ next: "Pass a limit that leaves at least one line, or read without a limit." },
 		);
 	}
@@ -238,15 +255,17 @@ async function readFileAsRows(
 		);
 	}
 
-	snapshots.put({
-		abs,
-		display,
-		lines,
-		rows,
-		// A plain read serves nothing: printed rows without a tag are not addresses,
-		// and authorization has to follow what the model can actually name.
-		served: anchors ? Array.from({ length: shown }, (_, i) => start + i) : [],
-	});
+	if (refreshSnapshot) {
+		snapshots.put({
+			abs,
+			display,
+			lines,
+			rows,
+			// A plain read serves nothing: printed rows without a tag are not addresses,
+			// and authorization has to follow what the model can actually name.
+			served: anchors ? Array.from({ length: shown }, (_, i) => start + i) : [],
+		});
+	}
 
 	return { blocks: [{ type: "text", text: chunks.join("\n") }], lines: total };
 }
@@ -270,14 +289,23 @@ export function createReadTool(snapshots: SnapshotStore) {
 			if (params.help) {
 				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
 			}
-			const outcome = await readFileAsRows(
-				params.path,
-				params.offset,
-				params.limit,
-				params.anchors !== false,
-				ctx,
-				snapshots,
-			);
+			if (typeof params.path !== "string" || params.path.length === 0) {
+				throw new ToolError("E_BAD_SHAPE", "`path` must be a non-empty string.");
+			}
+			let outcome: ReadOutcome;
+			try {
+				outcome = await readFileAsRows(
+					params.path,
+					params.offset,
+					params.limit,
+					params.anchors !== false,
+					ctx,
+					snapshots,
+				);
+			} catch (error) {
+				if (error instanceof ToolError) throw error;
+				throw new Error(renderUnknown(error));
+			}
 			const unsupported = outcome.imageUnsupportedByModel;
 			return {
 				content: outcome.blocks,

@@ -12,8 +12,42 @@
  */
 import type { Line } from "./bytes.ts";
 import { ToolError } from "./errors.ts";
-import { clipLine, hasSameNeighbours, normalizeRowAnchor, renderRow } from "./protocol.ts";
+import { clipLine, hasSameNeighbours, neighbourKeyAt, normalizeRowAnchor, renderRow } from "./protocol.ts";
+import type { AnchorRow } from "./protocol.ts";
 import type { FileSnapshot, SnapshotStore } from "./snapshot.ts";
+
+
+/**
+ * Assign every old copy of one text to a distinct current copy, using the
+ * neighbours recorded when it was served. A perfect matching is the proof that
+ * the group is the same physical group; a partial one is not enough, because
+ * the unmatched old copy may have been replaced by a newcomer that now wears
+ * its neighbours.
+ */
+function matchDuplicates(groupRows: AnchorRow[], lines: Line[], indexes: number[]): Map<string, number> | null {
+	if (groupRows.length !== indexes.length) return null;
+	const currentByNeighbour = new Map<string, number[]>();
+	for (const index of indexes) {
+		const key = neighbourKeyAt(lines, index);
+		const bucket = currentByNeighbour.get(key);
+		if (bucket) bucket.push(index);
+		else currentByNeighbour.set(key, [index]);
+	}
+	const oldByNeighbour = new Map<string, AnchorRow[]>();
+	for (const row of groupRows) {
+		const key = JSON.stringify([row.before, row.after]);
+		const bucket = oldByNeighbour.get(key);
+		if (bucket) bucket.push(row);
+		else oldByNeighbour.set(key, [row]);
+	}
+	const assigned = new Map<string, number>();
+	for (const [key, rows] of oldByNeighbour) {
+		const bucket = currentByNeighbour.get(key) ?? [];
+		if (bucket.length < rows.length) return null;
+		for (let i = 0; i < rows.length; i++) assigned.set(rows[i].tag, bucket[i]);
+	}
+	return assigned;
+}
 
 
 /** Rows around a line index, for an error that has to show the current state. */
@@ -42,6 +76,16 @@ function refuse(
 
 export function resolveAnchor(snapshot: FileSnapshot, current: Line[], rawTag: string, store: SnapshotStore): number {
 	const tag = normalizeRowAnchor(rawTag);
+	const dead = snapshot.dead.get(tag);
+	if (dead) {
+		// The tag was retired when its line could not be followed across a
+		// rebuild. Never let a unique survivor or an at-index text match revive
+		// it: that is the same-content, different-physical-line edit this tool
+		// exists to refuse.
+		const { start, end } = windowRange(current.length, dead.index);
+		const indexes = Array.from({ length: Math.max(0, end - start) }, (_, i) => start + i);
+		refuse("E_STALE", `the line at ${tag} changed since you read it.`, current, indexes, store, snapshot.abs);
+	}
 	const row = snapshot.tags.get(tag);
 	if (!row) {
 		const foreign = store.findForeign(tag, snapshot.abs);
@@ -53,9 +97,6 @@ export function resolveAnchor(snapshot: FileSnapshot, current: Line[], rawTag: s
 		});
 	}
 
-	const atIndex = current[row.index];
-	if (atIndex && atIndex.text === row.text) return row.index;
-
 	const matches: number[] = [];
 	for (let i = 0; i < current.length; i++) {
 		if (current[i].text === row.text) matches.push(i);
@@ -66,21 +107,64 @@ export function resolveAnchor(snapshot: FileSnapshot, current: Line[], rawTag: s
 		const indexes = Array.from({ length: Math.max(0, end - start) }, (_, i) => start + i);
 		refuse("E_STALE", `the line at ${tag} changed since you read it.`, current, indexes, store, snapshot.abs);
 	}
-	if (matches.length === 1) return matches[0];
+	const servedDupes = row.dupes ?? (row.k > 0 ? 2 : 1);
+	const wasDuplicate = servedDupes > 1;
+	const groupChanged = matches.length !== servedDupes;
+	if (wasDuplicate && groupChanged) {
+		// A group that changed size cannot be followed by neighbours alone: a
+		// copy inserted at the boundary can inherit exactly the old row's
+		// neighbours, so any pin would be a guess. Retire the whole group and
+		// show the current copies; the model can use the fresh anchors.
+		refuse(
+			"E_STALE",
+			`the duplicate group at ${tag} changed from ${servedDupes} to ${matches.length} lines since you read it.`,
+			current,
+			matches,
+			store,
+			snapshot.abs,
+		);
+	}
+	if (!wasDuplicate && matches.length > 1) {
+		// A line that was unique when served is easy to follow by content alone,
+		// but once the same text appears more than once, a new copy can sit at
+		// the old index with the old neighbours. Keep the tag only if the line
+		// did not move; otherwise the content no longer identifies it.
+		const sameSlot = current[row.index]?.text === row.text && hasSameNeighbours(row, current, row.index);
+		if (sameSlot) return row.index;
+		refuse(
+			"E_AMBIG",
+			`${tag} was unique when you read it, but the text now appears ${matches.length} times and the line moved.`,
+			current,
+			matches,
+			store,
+			snapshot.abs,
+		);
+	}
+	const atIndex = current[row.index];
+	if (atIndex && atIndex.text === row.text && matches.length === 1) {
+		// The only copy of this text is still at the same index: at-index and
+		// unique-content agree. For duplicates, go through the neighbour check
+		// below even when the index happens to hold the same text — a new copy
+		// inserted at the old index is not the line the model saw.
+		return row.index;
+	}
+	if (matches.length === 1) {
+		// A line that was unique when served may be followed by its content. A
+		// duplicate cannot reach this branch: a changed-size group has already
+		// refused above. This is the ordinary moved-line rebase.
+		return matches[0];
+	}
 
-	// Identical lines exist. Their content cannot tell them apart, so the
-	// neighbours recorded when the row was served do: a group whose size happens
-	// to be unchanged may still have lost the very line the model meant, and
-	// picking by position then edits a different line without a word.
-	const survivors = matches.filter((index) => hasSameNeighbours(row, current, index));
-	if (survivors.length === 1) return survivors[0];
-	// A group that is intact — every copy still has the neighbours it had — keeps
-	// the old rule: the k-th copy is the k-th copy.
-	if (survivors.length === matches.length && row.k < survivors.length) return survivors[row.k];
-
+	// Identical lines exist. Match the whole old group to distinct current rows
+	// through the neighbours recorded at serve time. A partial match is not
+	// enough: if one copy was replaced and a new copy appeared, a single
+	// surviving fingerprint could otherwise name the newcomer.
+	const groupRows = snapshot.rows.filter((candidate) => candidate.text === row.text);
+	const matching = matchDuplicates(groupRows, current, matches);
+	if (matching?.has(row.tag)) return matching.get(row.tag)!;
 	const why =
-		survivors.length === 0
-			? "The line you saw is no longer one of them."
-			: "The lines around them changed too, so which one you saw is a guess.";
+		matching === null
+			? "Not every copy could be matched to a distinct physical line."
+			: "The line you saw was not one of the survivors.";
 	refuse("E_AMBIG", `${tag} now matches ${matches.length} identical lines. ${why}`, current, matches, store, snapshot.abs);
 }

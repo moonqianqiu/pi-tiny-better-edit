@@ -27,9 +27,12 @@ export interface Decoded {
 	/**
 	 * Set when the bytes decode as GBK but do not re-encode to the same bytes.
 	 * One character has two legal byte pairs (U+3000), so this names the actual
-	 * reason instead of claiming the file is neither UTF-8 nor GBK.
+	 * reason instead of claiming the file is neither UTF-8 nor GBK. `mixed-bom`
+	 * is a UTF-8 BOM followed by a valid GBK body: editable-looking, but the BOM
+	 * cannot be carried through a GBK write, so edit must refuse rather than
+	 * silently drop it.
 	 */
-	gbkNote?: "round-trip";
+	gbkNote?: "round-trip" | "mixed-bom";
 }
 
 export type Encoding = "utf-8" | "gbk";
@@ -72,7 +75,21 @@ export function decodeBytes(buffer: Buffer): Decoded {
 	const text = decodeUtf8(body);
 	if (!text.invalid) return { lines: splitLines(text.text), bom, invalidUtf8: false, encoding: "utf-8" };
 	const gbk = probeGbk(body);
-	if ("text" in gbk) return { lines: splitLines(gbk.text), bom, invalidUtf8: false, encoding: "gbk" };
+	if ("text" in gbk) {
+		// A UTF-8 BOM followed by a GBK body is a mixed-encoding file. Reading it
+		// as GBK and then prepending U+FEFF would make every edit fail at
+		// `encodeGbk(U+FEFF)`; refusing up front names the actual problem.
+		if (bom) {
+			return {
+				lines: splitLines(gbk.text),
+				bom,
+				invalidUtf8: true,
+				encoding: "gbk",
+				gbkNote: "mixed-bom",
+			};
+		}
+		return { lines: splitLines(gbk.text), bom: "", invalidUtf8: false, encoding: "gbk" };
+	}
 	return {
 		lines: splitLines(text.text),
 		bom,
@@ -177,7 +194,7 @@ export const MAX_FILE_BYTES = 100 * 1024 * 1024;
 export function assertSizeWithinLimit(size: number, display: string): void {
 	if (size <= MAX_FILE_BYTES) return;
 	throw new ToolError("E_TOO_LARGE", `${display} is ${Math.round(size / 1024 / 1024)}MB.`, {
-		next: "Both tools stop at 100MB; use bash (sed, head) on a file this size.",
+		next: "Both tools stop at 100MB; use a shell tool (sed/head, or PowerShell Get-Content) on a file this size.",
 	});
 }
 
@@ -269,10 +286,10 @@ interface FileStat {
 	mode: number;
 }
 
-export async function statFile(abs: string): Promise<FileStat> {
+export async function statFile(abs: string, display = abs): Promise<FileStat> {
 	const info = await stat(abs);
 	if (info.isDirectory()) {
-		throw new ToolError("E_BAD_SHAPE", `${abs} is a directory, not a file.`, {
+		throw new ToolError("E_BAD_SHAPE", `${display} is a directory, not a file.`, {
 			next: "Use ls or find to list a directory.",
 		});
 	}

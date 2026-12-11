@@ -11,6 +11,20 @@ import { plain, rowsOf, workspace as makeWorkspace } from "./helpers.mjs";
 /** Same harness, with a temp dir that says what it is for. */
 const workspace = (bytes, name = "a.ts") => makeWorkspace(bytes, "tiny-real-", name);
 
+test("deleting a CRLF line does not claim a surviving line ending changed", async () => {
+	// The whole-file CRLF count falls when a line is deleted, but no surviving
+	// line changed its terminator. The receipt must not say "became LF".
+	const ws = await workspace("a\r\nb\r\nc\r\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const result = await ws.edit({ path: "a.ts", edits: [{ from: rows[1].slice(0, 3), text: "" }] });
+		assert.doesNotMatch(plain(result), /line ending/);
+		assert.equal(await ws.text(), "a\r\nc\r\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("a mixed CRLF/LF file keeps each line's own terminator through an edit", async () => {
 	const ws = await workspace("one\r\ntwo\nthree\r\n");
 	try {

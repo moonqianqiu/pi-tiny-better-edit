@@ -6,7 +6,7 @@
 // The byte fixtures come from .NET's codepage 936, not from this project's own
 // encoder, so a table built the wrong way cannot agree with itself here.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { anchorOf, plain, rowsOf, workspace as makeWorkspace } from "./helpers.mjs";
 
@@ -121,6 +121,50 @@ test("undo restores bytes verbatim, not text re-encoded", async () => {
 		assert.notDeepEqual([...(await ws.bytes())], [...original], "the edit did land");
 		await ws.edit({ path: "a.txt", undo: true });
 		assert.deepEqual([...(await ws.bytes())], [...original], "undo restored the exact bytes");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("undo refuses an encoding-only rewrite instead of undoing it", async () => {
+	// The characters did not change, but the bytes did: a GBK file was converted
+	// to UTF-8 outside the tool. A text digest would match and undo would put the
+	// old GBK bytes back, silently undoing that unrelated conversion.
+	const original = Buffer.concat([OLD, Buffer.from([0x0a])]);
+	const ws = await workspace(original);
+	try {
+		const row = rowsOf(await ws.read({ path: "a.txt" }))[0];
+		await ws.edit({ path: "a.txt", edits: [{ from: anchorOf(row), text: "新值" }] });
+		const converted = Buffer.from("新值\n", "utf-8");
+		await writeFile(ws.file, converted);
+		await assert.rejects(
+			() => ws.edit({ path: "a.txt", undo: true }),
+			(error) => error.code === "E_STALE",
+		);
+		assert.deepEqual([...(await ws.bytes())], [...converted], "the UTF-8 conversion is still there");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a UTF-8 BOM over a GBK body is refused with a specific reason", async () => {
+	const original = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), HELLO, Buffer.from([0x0a])]);
+	const ws = await workspace(original);
+	try {
+		const read = await ws.read({ path: "a.txt" });
+		const text = plain(read);
+		assert.match(text, /· BOM/);
+		assert.match(text, /not UTF-8/);
+		const row = rowsOf(read)[0];
+		await assert.rejects(
+			() => ws.edit({ path: "a.txt", edits: [{ from: anchorOf(row), text: "x" }] }),
+			(error) => {
+				assert.equal(error.code, "E_ENCODING");
+				assert.match(error.message, /UTF-8 BOM.*GBK/);
+				return true;
+			},
+		);
+		assert.deepEqual([...(await ws.bytes())], [...original], "nothing was written");
 	} finally {
 		await ws.cleanup();
 	}

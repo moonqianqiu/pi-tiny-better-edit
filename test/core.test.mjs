@@ -163,6 +163,20 @@ test("a deleted tag is not reissued to new content", () => {
 	);
 });
 
+test("a full anchor space cannot re-anchor a duplicate group after one copy is deleted", () => {
+	// The surviving copy needs a tag, but changing a group from two rows to one
+	// retires both ancient tags; with every tag reserved there is no safe one.
+	const store = new SnapshotStore();
+	const lines = [line("x"), line("x"), ...Array.from({ length: 32_766 }, (_, i) => line(`line ${i}`))];
+	const first = store.rowsFor("a.ts", lines);
+	store.put({ abs: "a.ts", display: "a.ts", lines, rows: first, served: [0, 1] });
+
+	assert.throws(
+		() => store.rowsFor("a.ts", lines.slice(1)),
+		(error) => error.code === "E_TOO_LARGE",
+	);
+});
+
 test("a rebuild keeps a tag for the same line and never hands it to other content", () => {
 	// Re-reading is the common case: the same content must get the same tags, or
 	// every second read would cost the model its anchors.
@@ -191,4 +205,25 @@ test("a duplicate inserted ahead does not move an anchor onto different content"
 		const text = byTag.get(row.tag);
 		if (text !== undefined) assert.equal(text, row.text, `${row.tag} changed meaning`);
 	}
+});
+
+test("an incomplete duplicate group from a plain read cannot keep an old tag", () => {
+	// A plain read past the anchor space keeps old tags but stores no rows. If the
+	// file later shrinks, the old tag's `dupes` is the only surviving evidence
+	// that it belonged to a duplicate group; it must not be treated as unique.
+	const store = new SnapshotStore();
+	const abs = "a.ts";
+	const initial = [line("x"), line("x"), line("x")];
+	const initialRows = store.rowsFor(abs, initial);
+	store.put({ abs, display: abs, lines: initial, rows: initialRows, served: [0] });
+	const oldTag = initialRows[0].tag;
+
+	const huge = Array.from({ length: 32_769 }, (_, i) => line(`huge ${i}`));
+	store.put({ abs, display: abs, lines: huge, rows: [], served: [] });
+	const after = [line("x")];
+	const afterRows = store.rowsFor(abs, after);
+	store.put({ abs, display: abs, lines: after, rows: afterRows, served: [0] });
+
+	assert.notEqual(afterRows[0].tag, oldTag);
+	assert.equal(store.get(abs).tags.has(oldTag), false);
 });

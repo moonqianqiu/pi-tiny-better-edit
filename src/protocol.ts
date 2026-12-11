@@ -27,6 +27,8 @@ export interface AnchorRow {
 	text: string;
 	/** occurrence index among identical lines */
 	k: number;
+	/** How many identical lines the snapshot that served this row held. */
+	dupes: number;
 	tag: string;
 	/**
 	 * The lines on either side when this row was built, or null at a file edge.
@@ -82,6 +84,32 @@ function identityOf(k: number, text: string): string {
 	return `${k}\u0000${text}`;
 }
 
+/**
+ * A reserved tag whose line could not be followed. It keeps the tag out of the
+ * free pool, but no identity can ever claim it again: that is what makes a tag
+ * for a line that moved out of a duplicate group fail closed instead of being
+ * reissued to a different physical line with the same content.
+ */
+function deadOwner(tag: string): string {
+	return `\u0000dead\u0000${tag}`;
+}
+
+function neighboursAt(lines: Line[], index: number): { before: string | null; after: string | null } {
+	return {
+		before: index === 0 ? null : lines[index - 1].text,
+		after: index === lines.length - 1 ? null : lines[index + 1].text,
+	};
+}
+
+function neighbourKey(before: string | null, after: string | null): string {
+	return JSON.stringify([before, after]);
+}
+
+export function neighbourKeyAt(lines: Line[], index: number): string {
+	const { before, after } = neighboursAt(lines, index);
+	return neighbourKey(before, after);
+}
+
 /** The tag this identity already owns, or the first free one it salts into. */
 function claimTag(identity: string, taken: Map<string, string>): string {
 	for (let salt = 0; ; salt++) {
@@ -98,15 +126,16 @@ function claimTag(identity: string, taken: Map<string, string>): string {
 			throw new ToolError(
 				"E_TOO_LARGE",
 				`all ${ANCHOR_SPACE} anchors are taken, so this file cannot be re-anchored.`,
-				{ next: "At the full 32,768-tag space only deletions can be applied; use another tool for additions or replacements." },
+				{ next: "At the full 32,768-tag space only a unique-line deletion can be re-anchored; additions, replacements and duplicate-group changes need a free tag. Use another tool." },
 			);
 		}
 	}
 }
 
 /**
- * Build anchors for a whole file. Deterministic for the same line array, so a
- * snapshot can be rebuilt and compared without storing tags.
+ * Build anchors for a whole file. Deterministic for the same line array and the
+ * same previous state, so a snapshot can be rebuilt and compared without storing
+ * tags; a different previous generation can pin a different set of old tags.
  *
  * Collisions (same tag for different content) are resolved by salting, which
  * only shifts the later of the two colliding lines.
@@ -115,17 +144,25 @@ function claimTag(identity: string, taken: Map<string, string>): string {
  * search could never succeed, and an unbounded loop there would hang the agent
  * with no error and no way for the abort signal to fire.
  *
- * `previous` keeps a tag naming the same line it named for the model: an
- * inserted duplicate shifts `k` of every copy behind it, so a rebuild would
- * otherwise hand the old tag to different content and edit a line the model
- * never saw. Pinning the old identity makes such a tag salt to a fresh one
- * instead; unchanged lines match their identity and keep their tag.
+ * `previous` keeps a tag naming the same physical line it named for the model.
+ * The identity of a duplicate is not `(k, content)`: `k` shifts when a copy is
+ * inserted or removed, and a surviving copy can inherit the old `k`. A tag is
+ * pinned only when the old row and the new row agree on content *and* on the
+ * neighbours that were recorded when the tag was served; otherwise it is
+ * reserved as dead. A new line may get a fresh tag, never a dead one.
+ *
+ * `reserved` contains tags that were already declared dead. They stay reserved
+ * so a salted newcomer cannot take them, and they can never be pinned again.
  *
  * The pin is a lookup, not a search: at the full space every tag is taken, so
  * re-deriving a salted tag by probing would hit the "space is full" guard
  * before finding the tag this line already owns.
  */
-export function buildAnchorRows(lines: Line[], previous: readonly AnchorRow[] = []): AnchorRow[] {
+export function buildAnchorRows(
+	lines: Line[],
+	previous: readonly AnchorRow[] = [],
+	reserved: Iterable<string> = [],
+): AnchorRow[] {
 	if (lines.length > ANCHOR_SPACE) {
 		throw new ToolError(
 			"E_TOO_LARGE",
@@ -133,27 +170,141 @@ export function buildAnchorRows(lines: Line[], previous: readonly AnchorRow[] = 
 			{ next: "Anchors are unavailable for a file this size; use another tool for it." },
 		);
 	}
-	const seen = new Map<string, number>();
-	const taken = new Map<string, string>();
-	const pinned = new Map<string, string>();
-	for (const row of previous) {
-		const identity = identityOf(row.k, row.text);
-		taken.set(row.tag, identity);
-		pinned.set(identity, row.tag);
+	const counts = new Map<string, number>();
+	for (const line of lines) counts.set(line.text, (counts.get(line.text) ?? 0) + 1);
+
+	const currentByText = new Map<string, number[]>();
+	for (let i = 0; i < lines.length; i++) {
+		const list = currentByText.get(lines[i].text);
+		if (list) list.push(i);
+		else currentByText.set(lines[i].text, [i]);
 	}
+
+	// One row per tag. `previous` can contain the same tag twice because
+	// SnapshotStore passes both its rows and its authorized tags; the first row
+	// is the one the model was served.
+	const previousByTag = new Map<string, AnchorRow>();
+	for (const row of previous) {
+		if (!previousByTag.has(row.tag)) previousByTag.set(row.tag, row);
+	}
+	const previousByText = new Map<string, AnchorRow[]>();
+	for (const row of previousByTag.values()) {
+		const list = previousByText.get(row.text);
+		if (list) list.push(row);
+		else previousByText.set(row.text, [row]);
+	}
+	const deadReserved = new Set(reserved);
+	const taken = new Map<string, string>();
+	for (const tag of previousByTag.keys()) taken.set(tag, deadOwner(tag));
+	for (const tag of deadReserved) taken.set(tag, deadOwner(tag));
+
+	// Tags that still name the same physical line. An old tag is never allowed
+	// to fall back to its old `k`: a deleted copy and an inserted copy can leave
+	// the same `k` in the new file while the physical line the model saw is gone.
+	const pinned = new Map<string, string>();
+	const claimed = new Set<number>();
+	const tryPin = (row: AnchorRow, index: number): boolean => {
+		if (claimed.has(index) || deadReserved.has(row.tag)) return false;
+		const identity = identityOf(row.k, row.text);
+		if (pinned.has(identity)) return false;
+		pinned.set(identity, row.tag);
+		taken.set(row.tag, identity);
+		claimed.add(index);
+		return true;
+	};
+	const currentByNeighbour = (current: number[]): Map<string, number[]> => {
+		const buckets = new Map<string, number[]>();
+		for (const index of current) {
+			const key = neighbourKeyAt(lines, index);
+			const bucket = buckets.get(key);
+			if (bucket) bucket.push(index);
+			else buckets.set(key, [index]);
+		}
+		return buckets;
+	};
+
+	for (const [text, oldRows] of previousByText) {
+		const current = currentByText.get(text) ?? [];
+		// A plain read past the anchor space keeps the old tags but not the old
+		// rows. An incomplete duplicate group cannot prove which physical line a
+		// tag names, so it must not fall through the unique-line shortcut below.
+		// `dupes` is the group size recorded when the row was served; comparing it
+		// with the number of old rows catches that loss of context.
+		const recordedDupes = oldRows[0]?.dupes ?? oldRows.length;
+		if (oldRows.some((row) => (row.dupes ?? recordedDupes) !== oldRows.length)) continue;
+		// A group with even one dead tag has already lost a physical-identity
+		// argument; do not let its surviving tags pin while the dead one is
+		// skipped. Re-read the window instead.
+		if (oldRows.some((row) => deadReserved.has(row.tag))) continue;
+		const buckets = currentByNeighbour(current);
+		if (oldRows.length === 1) {
+			const row = oldRows[0];
+			if (current.length === 1) {
+				// A unique line can be followed by its content alone; this is the
+				// silent rebase the tool promises when unrelated lines move.
+				tryPin(row, current[0]);
+			} else {
+				// Once the same text appears more than once, a new copy at the old
+				// slot can wear the old neighbours. Keep the tag only if the line
+				// is still the only candidate at its old slot.
+				const bucket = buckets.get(neighbourKey(row.before, row.after)) ?? [];
+				if (bucket.length === 1 && bucket[0] === row.index) tryPin(row, bucket[0]);
+			}
+			continue;
+		}
+
+		if (current.length === oldRows.length) {
+			// The group kept its size. Every old row is matched through the
+			// neighbour signature it had when served. Buckets are disjoint, so
+			// consuming each bucket in order is a perfect matching when enough
+			// candidates exist; a short bucket means a copy was replaced and no
+			// old tag can be trusted, including the ones that still fit.
+			const oldByNeighbour = new Map<string, AnchorRow[]>();
+			for (const row of oldRows) {
+				const key = neighbourKey(row.before, row.after);
+				const bucket = oldByNeighbour.get(key);
+				if (bucket) bucket.push(row);
+				else oldByNeighbour.set(key, [row]);
+			}
+			const staged: { row: AnchorRow; index: number }[] = [];
+			let matched = true;
+			for (const [key, rows] of oldByNeighbour) {
+				const bucket = buckets.get(key) ?? [];
+				if (bucket.length < rows.length) {
+					matched = false;
+					break;
+				}
+				for (let i = 0; i < rows.length; i++) staged.push({ row: rows[i], index: bucket[i] });
+			}
+			if (matched) {
+				for (const pair of staged) tryPin(pair.row, pair.index);
+			}
+			continue;
+		}
+
+		// The group changed size. No old tag can be proven to name the same
+		// physical line: an insertion at the boundary can give the newcomer the
+		// old row's neighbours, and a neighbour fingerprint cannot tell the two
+		// apart. Retire the whole group; the model re-reads that window instead
+		// of editing a guess. Every old tag is already reserved as dead above.
+	}
+
+	const seen = new Map<string, number>();
 	const rows: AnchorRow[] = new Array(lines.length);
 	for (let i = 0; i < lines.length; i++) {
 		const text = lines[i].text;
 		const k = seen.get(text) ?? 0;
 		seen.set(text, k + 1);
 		const identity = identityOf(k, text);
+		const { before, after } = neighboursAt(lines, i);
 		rows[i] = {
 			index: i,
 			text,
 			k,
+			dupes: counts.get(text) ?? 1,
 			tag: pinned.get(identity) ?? claimTag(identity, taken),
-			before: i === 0 ? null : lines[i - 1].text,
-			after: i === lines.length - 1 ? null : lines[i + 1].text,
+			before,
+			after,
 		};
 	}
 	return rows;
@@ -164,13 +315,12 @@ export function buildAnchorRows(lines: Line[], previous: readonly AnchorRow[] = 
  * already checked by the caller, the neighbours are the tie-breaker.
  */
 export function hasSameNeighbours(row: AnchorRow, lines: Line[], index: number): boolean {
-	const before = index === 0 ? null : lines[index - 1].text;
-	const after = index === lines.length - 1 ? null : lines[index + 1].text;
+	const { before, after } = neighboursAt(lines, index);
 	return before === row.before && after === row.after;
 }
 
 /** A line that still carries a `tag│` prefix, i.e. a row copied instead of its content. */
-export const COPIED_ROW_PATTERN = new RegExp(`^[${ALPHABET}]{${ANCHOR_LENGTH}}\u2502`);
+export const COPIED_ROW_PATTERN = new RegExp(`^[${ALPHABET}]{${ANCHOR_LENGTH}}\u2502`, "i");
 
 /** A served row, as the model sees it. */
 export function renderRow(row: AnchorRow, text: string): string {

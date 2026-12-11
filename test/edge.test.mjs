@@ -129,10 +129,45 @@ test("a row copied with its anchor into `text` is refused", async () => {
 	const ws = await workspace("a\nb\n");
 	try {
 		const rows = rowsOf(await ws.read({ path: "a.ts" }));
-		await assert.rejects(
-			() => ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: rows[1] }] }),
-			(error) => error.code === "E_BAD_SHAPE" && /text/.test(error.message),
-		);
+		const variants = [
+			rows[1],
+			rows[1].toUpperCase(),
+			`+ ${rows[1]}`,
+			`- ${rows[1]}`,
+			`prefix\r${rows[1]}`,
+		];
+		for (const text of variants) {
+			await assert.rejects(
+				() => ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text }] }),
+				(error) => error.code === "E_BAD_SHAPE" && /text/.test(error.message),
+				`copied-row variant slipped through: ${JSON.stringify(text)}`,
+			);
+		}
+		assert.equal(await ws.text(), "a\nb\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("malformed edit items are refused as E_BAD_SHAPE, not E_IO", async () => {
+	const ws = await workspace("a\nb\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const from = anchorOf(rows[0]);
+		const bad = [
+			[null],
+			["abc"],
+			[{ from: 1, text: "x" }],
+			[{ from, text: null }],
+			[{ from, at: "inside", text: "x" }],
+		];
+		for (const edits of bad) {
+			await assert.rejects(
+				() => ws.edit({ path: "a.ts", edits }),
+				(error) => error.code === "E_BAD_SHAPE",
+				`malformed edit slipped through: ${JSON.stringify(edits)}`,
+			);
+		}
 		assert.equal(await ws.text(), "a\nb\n");
 	} finally {
 		await ws.cleanup();

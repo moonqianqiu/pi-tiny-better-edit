@@ -6,7 +6,7 @@
 
 `read` and `edit` for [pi](https://pi.dev), replaced by an anchor protocol: the model addresses a line by a 3-character hash instead of reproducing its old text, and every refusal comes back with the rows needed to retry.
 
-Both tools cost **528 tokens** of always-on prompt, against 454 for the built-in pair; 32 of those buy the plain-read escape hatch — 17 for the parameter, 15 for the one-line rule a real model needs before it takes it — and 7 buy the `offset` type contract.
+Both tools cost **557 tokens** of always-on prompt, against 454 for the built-in pair. The delta covers the plain-read flag and its discipline, the `offset` type contract, and the read/edit behavior notes; the measured split is in [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md).
 
 ```
 y5r│        return 1;
@@ -18,7 +18,7 @@ English · [中文](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main
 
 Re-sending exact old text is the most expensive and most brittle part of an edit: one lost space fails the match, and the retry pays for the same text twice. An anchor is 3 characters. When it no longer resolves, the error carries the current line and a fresh anchor, so the repair is one round trip with no re-read.
 
-Six published plugins do this, but each pays for it in prompt: 1 190 to 4 779 tokens of resident context, mostly in descriptions of tools, modes, and configuration the model rarely needs. This one is the lean version: the same reliability in the model-visible surface, with the complexity pushed into code the model never sees.
+Six published plugins do this, but each pays for it in prompt: 1 190 to 4 779 tokens of resident context, mostly in descriptions of tools, modes, and configuration the model rarely needs. This one is the lean version: the same fail-closed edits in the model-visible surface, with the complexity pushed into code the model never sees.
 
 ## Install
 
@@ -89,9 +89,9 @@ edited src/cart.ts (-1 +1)
 
 ## Bytes
 
-- Line endings are per line and copied from the file: CRLF stays CRLF, LF stays LF, mixed stays mixed. A file that ends without a newline still ends without one.
+- Line endings are per line and copied from the file: CRLF stays CRLF, LF stays LF, mixed stays mixed. The tool does not add or remove a final newline on its own; inserting after the last line preserves whether that line was terminated, and deleting the last line removes that line and its terminator, so the new last line's ending decides the file's final byte.
 - BOM is stripped for display and preserved on write.
-- GBK files are read as Chinese and written back as GBK; the read header ends in `· GBK, no emoji`. A character GBK has no bytes for is refused and named, never re-encoded — the file's encoding is a fact about the file, not a parameter. UTF-16/32 is refused outright; bytes that are neither UTF-8 nor GBK can be read but not edited.
+- GBK files that survive a byte-for-byte round trip are read as Chinese and written back as GBK; the read header says `· GBK, no emoji`. A GBK file that does not round-trip (for example the alternate byte pair for U+3000) or a UTF-8 BOM over a GBK body is still shown, but the header says `not UTF-8` or `BOM · not UTF-8` and edit refuses with the reason. A character GBK has no bytes for is refused and named, never re-encoded — the file's encoding is a fact about the file, not a parameter. UTF-16/32 is refused outright; bytes that are neither UTF-8 nor GBK are shown with `not UTF-8` but cannot be edited.
 - Writes go through a temp file, `fsync`, and `rename`, inside the host's per-file mutation queue.
 
 ## Cost
@@ -100,7 +100,7 @@ Real tokenizer, real tool executions — not character estimates:
 
 | | this plugin | built-in |
 |---|---:|---:|
-| resident prompt (read + edit) | **528** | 454 |
+| resident prompt (read + edit) | **557** | 454 |
 | `read`, 173-line file | 2,336 | 1,764 |
 | `read`, 173-line file, `anchors: false` | 1,774 | 1,764 |
 | `edit` args, one line | 47 | 71 |
@@ -127,7 +127,7 @@ Only 1:1 replacements are compared, at most 3 notes per reply, and nothing is re
 
 ## Concurrent writers
 
-`withFileMutationQueue` only serialises calls inside one pi process; a second agent, or your editor, can read the same version and lose to a silent overwrite. Every edit therefore holds a lock file in the OS temp directory for the whole read → resolve → write window: a busy lock waits up to 3 s, then fails with `E_IO` and `lock: TIMEOUT` having written nothing, and a lock older than 15 s is treated as abandoned. Details in [docs/design.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md).
+`withFileMutationQueue` only serialises calls inside one pi process; a second agent, or another program writing the same file, can read the same version and lose to a silent overwrite. Every edit therefore holds a lock file in the OS temp directory for the whole read → resolve → write window: a busy lock waits up to 3 s, then fails with `E_IO` and `lock: TIMEOUT` having written nothing. A lock older than 15 s is stolen only when its recorded PID is gone; a live holder is never displaced. The lock is cooperative: another process of this plugin honours it, but an editor or formatter that does not take it can still race. Details in [docs/design.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md).
 
 ## What this deliberately does not do
 

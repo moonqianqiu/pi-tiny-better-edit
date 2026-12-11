@@ -37,7 +37,7 @@ const width = String(lines.length).length;
 
 const five = (i) => {
 	// A 5-character lowercase anchor, the shape edit-pro prints.
-	const n = i.toString(36).padStart(3, "0").slice(-3);
+	const n = i.toString(36).padStart(4, "0").slice(-4);
 	return `${"abcdefghjkmnpqrstvwxyz"[i % 23]}${n}`;
 };
 const two = (i) => `${"abcdefghjkmnpqrstvwxyz"[i % 23]}${"0123456789abcdefghjkmnpqrstuvwxyz"[i % 32]}`;

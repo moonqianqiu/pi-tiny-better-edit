@@ -10,12 +10,14 @@ import { readFile } from "node:fs/promises";
 import { applyEdits, type EditRange } from "./apply.ts";
 import {
 	type Encoding,
+	type Eol,
 	type Line,
 	NotInGbk,
 	assertEditableEncoding,
 	assertSizeWithinLimit,
 	decodeBytes,
 	encodeGbk,
+	isPlaceholderLine,
 	joinLines,
 	statFile,
 	textToLines,
@@ -86,6 +88,36 @@ export function prepareEditArguments(input: unknown): unknown {
 	return args;
 }
 
+/**
+ * Runtime shape check for `edits`. The schema is advisory for some clients and
+ * `prepareEditArguments` deliberately accepts a JSON string or a single object;
+ * without this, `edits: [null]` becomes a TypeError rendered as E_IO, and
+ * `at: "inside"` is silently treated as a replacement by `applyEdits`.
+ */
+function assertEditItems(items: unknown[]): asserts items is EditItem[] {
+	for (const [index, item] of items.entries()) {
+		const label = `edit ${index + 1}`;
+		if (!item || typeof item !== "object" || Array.isArray(item)) {
+			throw new ToolError("E_BAD_SHAPE", `${label} is not an object.`, {
+				next: 'Pass edits: [{"from": anchor, "text": "..."}].',
+			});
+		}
+		const value = item as Record<string, unknown>;
+		if (typeof value.from !== "string" || value.from.length === 0) {
+			throw new ToolError("E_BAD_SHAPE", `${label}.from must be a non-empty anchor string.`);
+		}
+		if (value.to !== undefined && typeof value.to !== "string") {
+			throw new ToolError("E_BAD_SHAPE", `${label}.to must be a string anchor when present.`);
+		}
+		if (value.text !== undefined && typeof value.text !== "string") {
+			throw new ToolError("E_BAD_SHAPE", `${label}.text must be a string when present.`);
+		}
+		if (value.at !== undefined && value.at !== "before" && value.at !== "after") {
+			throw new ToolError("E_BAD_SHAPE", `${label}.at must be "before" or "after" when present.`);
+		}
+	}
+}
+
 function loopKey(edits: EditItem[]): string {
 	return JSON.stringify(edits.map((item) => [item.from, item.to ?? null, item.text ?? null, item.at ?? null]));
 }
@@ -106,7 +138,9 @@ function assertWritableText(items: EditItem[]): void {
 				next: "Remove the NUL; `read` refuses files that contain one.",
 			});
 		}
-		const offender = item.text.split("\n").find((line) => COPIED_ROW_PATTERN.test(line.trimStart()));
+		const offender = textToLines(item.text)
+			.map((line) => line.trimStart().replace(/^[+-]\s+/, ""))
+			.find((line) => COPIED_ROW_PATTERN.test(line));
 		if (offender) {
 			throw new ToolError("E_BAD_SHAPE", "`text` still carries a `tag\u2502` prefix.", {
 				next: "Send only the content after \u2502, without the anchor.",
@@ -141,6 +175,9 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 			};
 			if (params.help) {
 				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
+			}
+			if (typeof params.path !== "string" || params.path.length === 0) {
+				throw new ToolError("E_BAD_SHAPE", "`path` must be a non-empty string.");
 			}
 
 			const requested = resolvePath(params.path, ctx.cwd);
@@ -185,6 +222,11 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 									next: "It likely holds a non-canonical U+3000; convert it to UTF-8 first, then retry.",
 								});
 							}
+							if (decodedBefore.gbkNote === "mixed-bom") {
+								throw new ToolError("E_ENCODING", `${display} has a UTF-8 BOM but a GBK body, so an edit cannot preserve both.`, {
+									next: "Convert it to one encoding first (remove the BOM or re-encode the body); nothing was written.",
+								});
+							}
 							throw new ToolError("E_ENCODING", `${display} is neither UTF-8 nor GBK; an edit would corrupt it.`, {
 								next: "Convert it to UTF-8 first (for example `iconv -f GB18030 -t UTF-8`), then retry.",
 							});
@@ -202,6 +244,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 						if (items.length > MAX_EDITS) {
 							throw new ToolError("E_BAD_SHAPE", `${items.length} edits in one call; the limit is ${MAX_EDITS}.`);
 						}
+						assertEditItems(items);
 						assertWritableText(items);
 
 						const key = loopKey(items);
@@ -274,7 +317,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 							});
 						}
 
-						undoRecords.set(abs, { beforeBytes: buffer, afterDigest: digestOf(afterText) });
+						undoRecords.set(abs, { beforeBytes: buffer, afterDigest: digestOf(bytesToWrite) });
 
 						snapshots.put({
 							abs,
@@ -284,7 +327,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 							served: diff.visible,
 						});
 
-						const eolNote = eolShiftNote(beforeText, afterText);
+						const eolNote = eolShiftNote(before, after);
 						const omitNote = omittedDeletes > 0 ? omittedDeleteNote(omittedDeletes) : "";
 
 						return {
@@ -333,36 +376,45 @@ function encodeFor(text: string, encoding: Encoding, display: string): Buffer {
 }
 
 /**
- * Identifies the file content an edit produced, so an undo can refuse when
- * something else has written the file since.
+ * Identifies the exact bytes an edit produced, so an undo can refuse when
+ * something else has written the file since. Text is not enough: a GBK file
+ * converted to UTF-8 without changing characters would have the same decoded
+ * text, and undo would silently put the old encoding back over that unrelated
+ * conversion.
  */
-function digestOf(text: string): string {
-	return createHash("sha1").update(text, "utf-8").digest("hex");
+function digestOf(bytes: Buffer): string {
+	return createHash("sha1").update(bytes).digest("hex");
 }
 
 /**
  * Terminators are invisible to the model (`\r` is stripped from every row), so
- * an edit that moves a line from one ending to another has to say so. Both
- * carriage endings count: a lone CR is a terminator too, and a line that became
- * one changed its bytes just as silently as one that became CRLF.
+ * an edit that moves a line from one ending to another has to say so. Compare
+ * the lines that survived, not the whole-file counts: deleting a CRLF line also
+ * lowers the CRLF count, but it did not convert any surviving line to LF.
+ * Insertions and deletions change the line count and are therefore not
+ * terminator conversions; an empty-file placeholder is not a physical line.
  */
-function eolShiftNote(beforeText: string, afterText: string): string {
-	const before = eolCounts(beforeText);
-	const after = eolCounts(afterText);
-	if (before.crlf === after.crlf && before.cr === after.cr) return "";
-	const moved = Math.abs(after.crlf - before.crlf) + Math.abs(after.cr - before.cr);
-	// Which ending it moved *to*: whichever carriage form grew. When both grow,
-	// the message names the commoner one, which is still the honest answer to
-	// "why did my bytes change".
-	const to = after.cr > before.cr && after.crlf <= before.crlf ? "CR" : after.crlf > before.crlf ? "CRLF" : "LF";
-	return `\n${moved} line ending(s) became ${to}`;
+function eolShiftNote(before: readonly Line[], after: readonly Line[]): string {
+	const beforePhysical = before.filter((line) => !isPlaceholderLine(line));
+	const afterPhysical = after.filter((line) => !isPlaceholderLine(line));
+	if (beforePhysical.length !== afterPhysical.length) return "";
+	if (beforePhysical.length === 0) return "";
+	const targets = new Set<string>();
+	let moved = 0;
+	for (let i = 0; i < beforePhysical.length; i++) {
+		if (beforePhysical[i].eol === afterPhysical[i].eol) continue;
+		moved++;
+		targets.add(eolLabel(afterPhysical[i].eol));
+	}
+	if (moved === 0) return "";
+	return `\n${moved} line ending(s) became ${[...targets].join("/")}`;
 }
 
-function eolCounts(text: string): { crlf: number; cr: number } {
-	return {
-		crlf: (text.match(/\r\n/g) ?? []).length,
-		cr: (text.match(/\r(?!\n)/g) ?? []).length,
-	};
+function eolLabel(eol: Eol): string {
+	if (eol === "\r\n") return "CRLF";
+	if (eol === "\r") return "CR";
+	if (eol === "\n") return "LF";
+	return "none";
 }
 
 /**
@@ -377,7 +429,7 @@ function omittedDeleteNote(lines: number): string {
 
 async function statEditTarget(abs: string, display: string) {
 	try {
-		return await statFile(abs);
+		return await statFile(abs, display);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
 			throw new ToolError("E_NOT_FOUND", `${display} no longer exists.`, {
@@ -406,21 +458,24 @@ async function undoLast(
 	const info = await statEditTarget(abs, display);
 	assertSizeWithinLimit(info.size, display);
 	const buffer = await readFile(abs);
-	const current = decodeBytes(buffer);
-	const currentText = joinLines(current.lines);
-	if (digestOf(current.bom + currentText) !== record.afterDigest) {
+	if (digestOf(buffer) !== record.afterDigest) {
 		throw new ToolError("E_STALE", `${display} changed since that edit, so undo would overwrite it.`, {
 			next: "Read the file and make the opposite edit instead.",
 		});
 	}
-	await writeFileAtomic(abs, record.beforeBytes, info.mode);
-	undoRecords.delete(abs);
 	const restored: Line[] = decodeBytes(record.beforeBytes).lines;
 	const lines = withVirtualEmptyLine(restored);
+	// Build the restored snapshot before touching disk. At the full anchor space
+	// rebuilding can fail; the edit must then fail with the file untouched,
+	// rather than restore bytes and throw while the undo record is already gone.
+	const rows = snapshots.rowsFor(abs, lines);
+	await writeFileAtomic(abs, record.beforeBytes, info.mode);
+	undoRecords.delete(abs);
 	snapshots.put({
 		abs,
 		display,
 		lines,
+		rows,
 		// Undo restores bytes; it does not show anything. Anchors served before the
 		// edit stay valid (they were served, and their content is back), but rows
 		// the model never saw must not become editable just because they went

@@ -15,7 +15,7 @@ export const READ_DESCRIPTION = [
 	"Read a text file as `HASH\u2502content` rows.",
 	`Keep a row's HASH for \`edit\`; it is ${ANCHOR_HINT}.`,
 	"`offset`: number = line, string = HASH.",
-	"Images return as attachments; binary, UTF-16 and directories are refused.",
+	"Images return as attachments; binary, UTF-16/32 and directories are refused.",
 ].join(" ");
 
 export const READ_SNIPPET = "Read a file as HASH\u2502content rows that edit can anchor on";
@@ -25,9 +25,12 @@ export const READ_SNIPPET = "Read a file as HASH\u2502content rows that edit can
  * with `npm run probe:flags` on two models: schema description alone, 0 of 10
  * read-only prompts used it; with this line, 12 of 22 did, and 1 of 10 edit prompts
  * read plain first — repaired by `E_UNKNOWN`'s next at the cost of one read.
- * 15 resident tokens; without it the escape hatch is dead weight (docs/risks.md).
+ * The two-sentence guideline is 30 resident tokens; the anchors half is ~15.
+ * Without it the escape hatch is dead weight (docs/risks.md).
  */
-export const READ_GUIDELINES: string[] = ["read: pass anchors: false when you will not edit what you read."];
+export const READ_GUIDELINES: string[] = [
+	"read: use read instead of cat or sed to inspect a file you may edit; pass anchors: false when you will not edit what you read.",
+];
 
 export const EDIT_DESCRIPTION = [
 	"Replace lines `from`..`to` with `text` (inclusive; `to` defaults to `from`; empty or omitted `text` deletes).",
@@ -43,6 +46,7 @@ export const EDIT_SNIPPET = "Edit a file by anchor, without reproducing the old 
 
 export const EDIT_GUIDELINES: string[] = [
 	"edit: use anchors only from this file's own `read` rows.",
+	"edit: batch changes to one file in a single call.",
 	"edit: keep replaced lines' indentation.",
 	"edit: content that is already there is a no-op, not something to resend.",
 ];

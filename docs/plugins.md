@@ -48,7 +48,7 @@ npm view @criogaid/pi-hashline-edit @pi-kaush/pi-better-read-edit version
 
 **做法**：九个工具（`read` `outline` `replace` `replace_match` `insert` `copy` `move` `grep` `undo_last_change`），语义严格：不静默重定位、不自动纠正、不模糊匹配。**锚点是分配的，不是派生的**：每个被服务过的行（read / grep / write 后的 auto-read 块 / 编辑后的 diff）拿到下一个空锚，分配表就是身份，因此跨代不会重算。锚点 5 字母小写，`anchor│` 单元控制在 3 tok 内。错误码细（`E_WRITE_HASH_ECHO`、`E_MATCH_NOT_ISOLATED`）。
 
-**我们借了**："重复行各自可寻址"这个目标。手段不同：他们用分配表，我们用 `k`（同内容出现序号）派生——不需要持久化，代价是插入重复行会改变后面同组行的锚点，这一点由 `E_AMBIG` 兜住。
+**我们借了**："重复行各自可寻址"这个目标。手段不同：他们用分配表，我们用 `k`（同内容出现序号）派生，再加邻行指纹判断跨代是否仍是同一物理行——不需要持久化；重复组大小变化时旧 tag 进入 dead，拒绝而不是滑到另一条同内容行。
 
 **我们拒了**：`outline` / `replace_match` / `copy` / `move` / auto-read-all。每一个都要进常驻描述，而使用频率撑不起这笔开销。
 
@@ -106,7 +106,7 @@ npm view @criogaid/pi-hashline-edit @pi-kaush/pi-better-read-edit version
 | 原始坐标不漂移 | `@pi-kaush/pi-better-read-edit` | ✅ | 自底向上应用 |
 | 结构化错误 + 下一步提示 | `@criogaid/pi-hashline-edit` | ✅ | 恢复成本前移 |
 | 发布三态 | `@criogaid/pi-hashline-edit` | ✅ | 防盲目重试导致重复写 |
-| 重复行各自可寻址 | `pi-hashline-edit-pro`（分配式） | ✅ | 用 `k` 实现，无需持久分配表 |
+| 重复行各自可寻址 | `pi-hashline-edit-pro`（分配式） | ✅ | 用 `k` 派生 + 邻行指纹 pin，无需持久分配表 |
 | 输出预算随上下文缩放 | `@criogaid/pi-hashline-edit` | ❌ | 我们的文本上限是常量（2000 行 / 50KB / diff 200 行）；只有图片按 `model.inputLimits` 缩放。要做就得先有一个"这个模型能吞多少"的判据，现在没有 |
 | 去除行号 | `pi-hashline-edit` 保留 1-indexed 行号，我们去掉了 | ✅ | 收益是消除"插入一行、后面全错位"这类失败，不是省 token（内置 `read` 也没有行号） |
 | 无规则描述、按需 help | 自有 lean 系列 | ✅ | 渐进披露 |

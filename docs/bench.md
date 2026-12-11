@@ -2,7 +2,7 @@
 
 Two measurements: what the tools cost in tokens (real tokenizer, real executions), and what a real model spends to finish a task (five tasks, five runs each). Both are reproducible from this repository. Everything here is a point estimate from a small sample — read the caveats before quoting a number.
 
-The headline is in the [README](../README.md): **528 resident tokens against 454**, and **−22% total** across the five-task suite. The rest of this file is how those two numbers were made.
+The headline is in the [README](../README.md): **557 resident tokens against 454**, and **−22% total** across the five-task suite. The rest of this file is how those two numbers were made.
 
 ## 1. Resident prompt and payload
 
@@ -12,7 +12,7 @@ The input is frozen: [`scripts/fixtures/bench.ts`](../scripts/fixtures/bench.ts)
 
 | | this plugin | built-in |
 |---|---:|---:|
-| resident prompt (read + edit) | **528** | 454 |
+| resident prompt (read + edit) | **557** | 454 |
 | `read`, 173-line file | 2,336 | 1,764 |
 | `read`, 173-line file, `anchors: false` | 1,774 | 1,764 |
 | `edit` args, one line | 47 | 71 |
@@ -37,14 +37,14 @@ The reading tax deserves to be pinned against the shapes it is usually compared 
 | prefix shape (74 lines) | tokens | over plain | per line |
 |---|---:|---:|---:|
 | plain, what the built-in `read` serves | 591 | — | — |
-| **this plugin: 3-char base32 + `│`** | **838** | **+247** | **3.34** |
-| 5-char anchor + `│`, `edit-pro`'s shape | 879 | +288 | 3.89 |
+| **this plugin: 3-char base32 + `│`** | **838** | **+247** | **3.31** |
+| 5-char anchor + `│`, `edit-pro`'s shape | 901 | +310 | 4.19 |
 | `line#hash:`, `pi-hashline-edit`'s shape | 917 | +326 | 4.41 |
 | line numbers only | 762 | +171 | 2.31 |
 
 The last three rows are simulations of those prefix *shapes* on this file, with made-up anchor strings: they price the shape, not another plugin's actual output. Three things follow.
 
-- **Anchors are 29.5% of that read.** A 74-line file pays 247 tokens to make every row addressable; 500 lines pays about 1,670, not 3,000. That is the tax, not a constant: `anchors: false` declines it, at the cost of not being able to edit what was read that way.
+- **Anchors are 29.5% of that read.** A 74-line file pays 247 tokens to make every row addressable; 500 lines pays about 1,655, not 3,000. That is the tax, not a constant: `anchors: false` declines it, at the cost of not being able to edit what was read that way.
 - **Line numbers are the cheapest address there is, and they are not free.** A gutter of digits pays 2.31 tokens per row — 70% of what anchors cost — and the built-in `read` does not print one: `selectLinesFromBuffer` joins the lines and returns them. The built-in `edit` matches text, so "just use line numbers" is a different protocol, not a cheaper version of this one. What digits would save is roughly 1 token per line; what they cost is the failure mode this plugin exists for.
 - **The other anchor plugins pay the same bill.** `pi-better-edit` prints a 4-character anchor and `│` on every row with no opt-out (it saves by reading fewer rows: `windows`, `outline`); `edit-pro` prints 5 characters per row and budgets three tokens for each `anchor│` unit; `pi-hashline-edit` prints `line#hash:` — a line number *and* a hash, the most expensive shape here — with a `raw` escape for plain content. Two let you decline anchors outright: `criogaid` (`read({anchors: false})`) and this plugin since 0.3.7, both documented as saving "about a third of the tokens", which is the 29.5% above; in both, the plain rows must be read again with anchors before they can be edited.
 

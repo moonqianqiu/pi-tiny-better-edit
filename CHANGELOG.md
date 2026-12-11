@@ -2,7 +2,28 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
-## Unreleased
+## 0.3.9 — 2026-12-11
+
+**Anchor identity is a physical line, not `(k, content)`.** A duplicate group that shrank, or a copy inserted at the old index, could leave the old tag pointing at another physical line with the same text; the edit then landed on a line the model never saw. Tags are now pinned only when the content and the recorded neighbours still match, and retired tags stay dead.
+
+- `AnchorRow` records `dupes` (how many identical lines the serving snapshot held). `FileSnapshot` gains a `dead: Map<string, AnchorRow>`.
+- `buildAnchorRows` starts by reserving every old tag as dead. A unique line still follows its content unless it gains duplicates and moves; a duplicate group keeps tags only after a perfect row-for-row matching through the recorded neighbours. A changed-size group retires whole, and a changed-membership group with no perfect match retires whole; neither shifts by `k`.
+- `resolveAnchor` checks `dead` before `atIndex` or the unique-content shortcut. A duplicate group that changed size refuses with `E_STALE`; a group whose membership no longer matches row-for-row refuses with `E_AMBIG`. Neither can silently edit the survivor.
+- `SnapshotStore.put` keeps a live tag only for a row that still exists; unmatched tags move to `dead`, and `put`/`rowsFor` pass dead tags back as reserved so a new line cannot claim them. `rows.length === 0` (a plain read past the anchor space) keeps the previous tags, but a later rebuild does not let an incomplete duplicate group use one as a unique line.
+- Regression tests cover the three original reproductions: a changed duplicate, a duplicate inserted at the old index, and a tag that must not be reissued to a different physical duplicate.
+
+**Truth pass on the byte layer and the tools.**
+
+- `undo` now digests the exact bytes written, not the decoded text. A GBK file converted to UTF-8 outside the tool has the same characters but different bytes, and undo now refuses instead of writing the old GBK bytes back and silently undoing the conversion.
+- The end-of-line note compares surviving `Line[]` terminators per line, not whole-file CRLF/CR counts. Deleting or inserting a line no longer reports that a surviving line ending changed.
+- `assertWritableText` splits CR/CRLF and strips a leading `[+-]\s+` before looking for a copied `tag│`, so uppercase tags, `+ tag│`, `- tag│` and CR-separated rows are refused. Malformed `edits` items (`null`, a string, non-string `from`/`text`, invalid `at`) return `E_BAD_SHAPE` instead of a TypeError or `E_IO`.
+- A UTF-8 BOM over a GBK body is detected as `mixed-bom`: read shows `BOM · not UTF-8`, and edit refuses with `E_ENCODING` instead of failing inside `encodeGbk(U+FEFF)`.
+- `read` converts unexpected failures into the tool's normal `E_IO` answer, validates `path`, and keeps a plain read working when the tag pool is full: a changed line that cannot be re-anchored no longer makes the file unreadable or revokes the old tags.
+- `read`/`edit` errors use the display path, not the absolute path; empty-file pagination says `0 lines total`; the 100MB and binary next-steps are shell-neutral (`sed`/`head` or PowerShell `Get-Content`).
+- `lock.release` retries `unlink` briefly and never turns a successful write into a failed edit; a failed lock write removes only a lock whose token still matches (or whose contents are still unreadable), not a replacement another process just took.
+- `help` no longer mentions a slash command that does not exist; the prompt restores the built-in read/edit behavior notes and the `UTF-16/32` description.
+- `scripts/prefix-cost.mjs` now simulates all five characters of the 5-char anchor shape; the corrected `edit-pro` row is 901 tokens (+310, 4.19/line).
+- Tests grow to 140: the duplicate-line regressions (changed size, same-size membership change, front/inside a run, unique line that gains duplicates, dead tag not reissued, an incomplete duplicate group after a plain read), plus two real-tool cases, encoding-only undo, mixed BOM+GBK, per-line EOL note, malformed edits, copied-row variants, a plain read with a full tag pool, full-space undo preflight, and a full-space duplicate-group deletion.
 
 **Seven behaviours that were reachable in code, not just in theory.** A plain read of a 33,000-line file still built anchors and died on the 32,768-line cap; `undo` skipped the 100MB guard; `offset: "059"` could mean line 59 or anchor `059`; `edit` rejected a row pasted whole from `read`; a file turned binary after the read could still be edited; a collision could print a dead anchor the model never held; and a deleted file surfaced as `E_IO` instead of `E_NOT_FOUND`.
 
@@ -13,7 +34,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - **`edit` refuses a file that became binary.** A NUL check after decoding stops a stale anchor from writing into a file `read` would now reject.
 - **`-` rows in a diff use the anchor the model holds.** When the snapshot still matches the pre-edit text, `renderDiff` receives its rows instead of rebuilding a colliding line under a different tag.
 - **A deleted target is `E_NOT_FOUND`.** Both `edit` and `undo` turn ENOENT into the same answer `read` gives, instead of `E_IO: ENOENT ... Fix the cause and retry`.
-- Resident prompt moves 521 → **528** (read 187, edit 341; built-in 454): seven tokens buy the `offset` type contract.
+- Resident prompt is now **557** (read 204, edit 353; built-in 454): the `offset` contract plus the read/edit behavior notes and the batch-edit guideline added in this cycle. The detailed split is in [docs/design.md](docs/design.md) §6.3 and [docs/bench.md](docs/bench.md).
 
 **Three remaining edges.** Undo records had no total cap, so a session that touched many large files could retain unbounded bytes; a stale lock was stolen by age alone, even when its owner was alive; and the atomic write's metadata contract was implicit.
 
@@ -29,7 +50,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Two small ones on the read path: an anchor that belongs to another file is `E_FOREIGN` instead of advising a re-read that cannot produce it, and a one-line file's header says `1 line` instead of `1 lines`.
 - **A deleted file behind a path alias still says `E_NOT_FOUND`.** `realPath`'s fallback kept the alias path, so on Windows CI's short temp path the snapshot key no longer matched and `edit` answered `E_UNKNOWN`. The fallback now resolves the parent and keeps the basename; test `a deleted file behind a path alias is still E_NOT_FOUND` covers the junction case locally and the short-name case in CI.
 - **A deleted tag stays dead.** A served row's tag remained in `snapshot.tags` after the line was deleted, but rebuilds only reserved the previous `rows`; new content that hashed to the dead tag could receive it and let a model silently edit a line it never saw. `SnapshotStore.rowsFor` now reserves every tag still authorized in `snapshot.tags` as well as the previous rows. At the full space this means deleting a served line does not free its tag for this session; only a rebuilt snapshot does.
-- **Two wording corrections:** `help` now says the text before `│` must be exactly 3 characters (the code does not truncate), and the full-space `E_TOO_LARGE` next says additions/replacements need another tool instead of advising a re-read that cannot free a tag.
+- **Two wording corrections:** `help` now says the text before `│` must be exactly 3 characters (the code does not truncate), and the full-space `E_TOO_LARGE` next distinguishes a unique-line deletion from additions, replacements and duplicate-group changes that need a free tag.
+
+**Post-audit edge fixes.** The audit's three blocking findings are covered: an incomplete duplicate group can no longer claim a unique old tag after a plain read, undo now rebuilds before writing so a full-space failure leaves the file untouched, and the full-space duplicate-deletion limit is stated in `design.md`/`risks.md` instead of being described as "deletion still works". The lock's failed-write cleanup now checks the token before unlinking.
 
 ## 0.3.8 — 2026-12-11
 

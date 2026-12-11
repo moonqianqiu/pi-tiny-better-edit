@@ -12,8 +12,6 @@ import { type AnchorRow, buildAnchorRows } from "./protocol.ts";
 /** Upper bound on remembered rows/lines; least-recently-read files are dropped. */
 const MAX_ROWS = 400_000;
 const MAX_FILES = 64;
-/** Anchors kept per file across re-reads and edits; older ones are dropped first. */
-const MAX_TAGS = 200_000;
 
 export interface FileSnapshot {
 	abs: string;
@@ -22,6 +20,12 @@ export interface FileSnapshot {
 	lines: Line[];
 	rows: AnchorRow[];
 	tags: Map<string, AnchorRow>;
+	/**
+	 * Tags whose line could not be followed across a rebuild. They stay out of
+	 * `tags`, but remain reserved in the anchor space so a new line cannot take
+	 * them, and resolve reports them as stale rather than unknown.
+	 */
+	dead: Map<string, AnchorRow>;
 	at: number;
 }
 
@@ -47,27 +51,44 @@ export class SnapshotStore {
 		served: readonly number[];
 	}): FileSnapshot {
 		const rows = input.rows ?? this.rowsFor(input.abs, input.lines);
-		const tags = new Map<string, AnchorRow>();
-		for (const index of input.served) {
-			const row = rows[index];
-			if (row) tags.set(row.tag, row);
-		}
-		// Anchors already served stay valid: a second window of the same content,
-		// or an edit that only touched other lines, must not revoke them. Their
-		// recorded index may go stale; resolve re-finds the line by its own text.
+		const byTag = new Map<string, AnchorRow>();
+		for (const row of rows) byTag.set(row.tag, row);
 		const previous = this.files.get(input.abs);
+		const tags = new Map<string, AnchorRow>();
+		const dead = new Map<string, AnchorRow>(previous?.dead ?? []);
+
+		// A live tag can be re-associated with its new row: its recorded index
+		// and neighbours are what resolve needs, and `buildAnchorRows` has just
+		// established that it still names the same physical line. A tag that no
+		// current row carries has lost its line; it must not stay authorized, or
+		// resolve could follow a unique survivor onto a different physical line.
 		if (previous) {
-			for (const [tag, row] of previous.tags) {
-				if (tags.size >= MAX_TAGS) break;
-				if (!tags.has(tag)) tags.set(tag, row);
+			for (const [tag, oldRow] of previous.tags) {
+				const current = byTag.get(tag);
+				if (current && !dead.has(tag)) tags.set(tag, current);
+				else if (!current && rows.length === 0 && !dead.has(tag)) {
+					// A plain read past the anchor space deliberately builds no rows.
+					// It cannot prove any old tag dead, and revoking anchors it never
+					// replaced would make merely looking at a grown file destructive.
+					tags.set(tag, oldRow);
+				} else if (!current) dead.set(tag, oldRow);
 			}
 		}
+
+		for (const index of input.served) {
+			const row = rows[index];
+			// Never revive a dead tag, even if a caller handed us rows built
+			// without the reserved-tag guard. Dead wins over served.
+			if (row && !dead.has(row.tag)) tags.set(row.tag, row);
+		}
+
 		const entry: FileSnapshot = {
 			abs: input.abs,
 			display: input.display,
 			lines: input.lines,
 			rows,
 			tags,
+			dead,
 			at: ++this.tick,
 		};
 		this.files.set(entry.abs, entry);
@@ -89,12 +110,18 @@ export class SnapshotStore {
 	rowsFor(abs: string, lines: Line[]): AnchorRow[] {
 		const previous = this.files.get(abs);
 		if (!previous) return buildAnchorRows(lines);
-		// Reserve the previous generation's rows *and* every tag still authorized
-		// for this file. A deleted line no longer has a row, but the model may
-		// still hold its tag; reissuing it to new content would let that tag edit
-		// a line the model never saw. At the full space this means a session can
-		// delete but cannot add/replace until the snapshot is rebuilt.
-		return buildAnchorRows(lines, [...previous.rows, ...previous.tags.values()]);
+		// Reserve the previous generation's rows, every tag still authorized for
+		// this file, and the tags already declared dead. A deleted line no longer
+		// has a row, but the model may still hold its tag; reissuing it to new
+		// content would let that tag edit a line the model never saw. At the full
+		// space this means additions, replacements, and a deletion that retires a
+		// duplicate group may fail; a unique-line deletion remains available until
+		// the snapshot is rebuilt (and dead tags stay dead for the session).
+		return buildAnchorRows(
+			lines,
+			[...previous.rows, ...previous.tags.values()],
+			previous.dead.keys(),
+		);
 	}
 
 	/**
@@ -125,7 +152,7 @@ export class SnapshotStore {
 	/** Whether a tag was served for some other file in this session. */
 	findForeign(tag: string, abs: string): FileSnapshot | undefined {
 		for (const file of this.files.values()) {
-			if (file.abs !== abs && file.tags.has(tag)) return file;
+			if (file.abs !== abs && (file.tags.has(tag) || file.dead.has(tag))) return file;
 		}
 		return undefined;
 	}

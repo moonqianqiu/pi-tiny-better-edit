@@ -71,17 +71,21 @@ export async function acquireFileLock(abs: string, options: LockOptions = {}): P
 	const deadline = Date.now() + timeoutMs;
 
 	for (;;) {
+		let opened = false;
+		let token: string | undefined;
 		try {
 			const handle = await open(path, "wx");
+			opened = true;
 			// The token is what makes release safe: a lock replaced by a new
 			// holder (steal, manual cleanup, or an older version) must not be
 			// deleted by the previous owner's release.
-			const token = randomBytes(12).toString("hex");
+			token = randomBytes(12).toString("hex");
 			try {
 				await handle.writeFile(JSON.stringify({ pid: process.pid, at: Date.now(), token }));
 			} finally {
 				await handle.close();
 			}
+			const owner = token;
 			let released = false;
 			return async () => {
 				if (released) return;
@@ -89,10 +93,31 @@ export async function acquireFileLock(abs: string, options: LockOptions = {}): P
 				const held = await readFile(path, "utf8").catch(() => undefined);
 				if (held === undefined) return;
 				// Not ours to interpret, and not ours to delete.
-				if (readLockFields(held)?.token !== token) return;
-				await unlink(path).catch(() => {});
+				if (readLockFields(held)?.token !== owner) return;
+				// Windows can report EPERM/EBUSY for a file an indexer or virus
+				// scanner still has open. Retry briefly; a lock left behind has a
+				// live PID and would block every later edit until this process exits.
+				for (let attempt = 0; attempt < 3; attempt++) {
+					try {
+						await unlink(path);
+						return;
+					} catch (error) {
+						if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+						if (attempt === 2) return;
+						await sleep(20);
+					}
+				}
 			};
 		} catch (error) {
+			// `open` succeeded but writing the lock failed: do not leave an empty
+			// lock that blocks the next caller until it goes stale. If a different
+			// token has appeared in the meantime, that is another holder's lock;
+			// leave it alone.
+			if (opened) {
+				const held = await readFile(path, "utf8").catch(() => undefined);
+				const fields = held === undefined ? undefined : readLockFields(held);
+				if (fields === undefined || fields.token === token) await unlink(path).catch(() => {});
+			}
 			if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
 				throw new ToolError("E_IO", `could not take the edit lock for ${abs}: ${(error as Error).message}`, {
 					next: "Nothing was written. Check that the temp directory is writable, then retry.",

@@ -162,6 +162,29 @@ test("a plain read past the anchor space leaves no rows behind", async () => {
 	}
 });
 
+test("a plain read still works when the tag pool is full and a line changed", async () => {
+	const ws = await workspace("a\nb\nc\n");
+	try {
+		const abs = await realpath(ws.file);
+		const fullLines = Array.from({ length: 32_768 }, (_, i) => ({ text: `line ${i}`, eol: "\n" }));
+		const fullRows = ws.snapshots.rowsFor(abs, fullLines);
+		ws.snapshots.put({
+			abs,
+			display: "a.ts",
+			lines: fullLines,
+			rows: fullRows,
+			served: Array.from({ length: fullRows.length }, (_, i) => i),
+		});
+		await writeFile(ws.file, "a\nB!\nc\n", "utf-8");
+		const read = await ws.read({ path: "a.ts", anchors: false });
+		assert.match(plain(read), /^a\.ts · 3 lines · no anchors\na\nB!\nc$/);
+		// The failed rebuild must not revoke the old tags.
+		assert.equal(ws.snapshots.get(abs)?.tags.size, 32_768);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("a file at the anchor-space limit can be read again and lose a line", async () => {
 	// Every tag is taken at the limit, so a rebuild must answer from the pin
 	// instead of probing for a free tag. This is the difference between a file
@@ -246,6 +269,38 @@ test("a one-line file is counted in the singular", async () => {
 	const ws = await workspace("only\n");
 	try {
 		assert.match(plain(await ws.read({ path: "a.ts" })), /^a\.ts · 1 line\n/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a changed duplicate is refused instead of editing the other copy", async () => {
+	const ws = await workspace("x\na\nx\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const first = anchorOf(rows[0]);
+		await writeFile(ws.file, "y\na\nx\n", "utf-8");
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: first, text: "X" }] }),
+			(error) => error.code === "E_STALE",
+		);
+		assert.equal(await ws.text(), "y\na\nx\n", "the other x was not touched");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a duplicate inserted at the old index cannot steal the anchor", async () => {
+	const ws = await workspace("a\n}\nb\n}\nc\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const second = anchorOf(rows[3]);
+		await writeFile(ws.file, "a\n}\nb\n}\n}\nc\n", "utf-8");
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: second, text: "B" }] }),
+			(error) => error.code === "E_STALE" || error.code === "E_AMBIG",
+		);
+		assert.equal(await ws.text(), "a\n}\nb\n}\n}\nc\n", "the inserted copy was not touched");
 	} finally {
 		await ws.cleanup();
 	}
@@ -626,6 +681,29 @@ test("undo restores the previous bytes", async () => {
 		assert.equal(await ws.text(), "A\r\nb\r\n");
 		await ws.edit({ path: "a.ts", undo: true });
 		assert.equal(await ws.text(), "a\r\nb\r\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("undo on a full anchor space never restores bytes then reports failure", async () => {
+	// On the exact 32,768-line boundary, undo used to write first and rebuild the
+	// snapshot second. The rebuild can fail at full space; the tool then reported
+	// E_TOO_LARGE even though the bytes were already restored. Either outcome is
+	// acceptable now, but the file must not change when the call fails.
+	const original = Array.from({ length: 32_768 }, (_, i) => `line ${i}`).join("\n") + "\n";
+	const ws = await workspace(original);
+	try {
+		const row = rowsOf(await ws.read({ path: "a.ts", limit: 1 }))[0];
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(row), text: "" }] });
+		const afterDelete = await ws.text();
+		try {
+			await ws.edit({ path: "a.ts", undo: true });
+			assert.equal(await ws.text(), original);
+		} catch (error) {
+			assert.equal(error.code, "E_TOO_LARGE");
+			assert.equal(await ws.text(), afterDelete);
+		}
 	} finally {
 		await ws.cleanup();
 	}

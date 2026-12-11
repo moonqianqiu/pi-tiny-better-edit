@@ -127,6 +127,116 @@ test("a changed duplicate group reports candidates", () => {
 	);
 });
 
+test("a changed duplicate group fails closed for every old tag", () => {
+	// T0 was the first x, with null/a around it. After that line becomes y, the
+	// only x left is a different physical line with different neighbours; it
+	// must not inherit T0 merely because it is now the sole x. The survivor's
+	// own tag is retired too: a changed-size group cannot prove physical identity
+	// from neighbours, so both old tags refuse and the fresh rows are printed.
+	const { store, snapshot } = snapshotOf([line("x"), line("a"), line("x")]);
+	const first = snapshot.rows[0];
+	const second = snapshot.rows[2];
+	const current = [line("y"), line("a"), line("x")];
+	for (const row of [first, second]) {
+		assert.throws(
+			() => resolveAnchor(snapshot, current, row.tag, store),
+			(error) => error.code === "E_STALE" || error.code === "E_AMBIG",
+		);
+	}
+	// A later rebuild has fresh tags for the current file.
+	const after = store.rowsFor(snapshot.abs, current);
+	assert.equal(after.some((row) => row.tag === first.tag || row.tag === second.tag), false);
+});
+
+test("an inserted duplicate at the old index cannot steal the anchor", () => {
+	// The served line is the second `}`, at index 3, with b/c around it. A new
+	// `}` is inserted immediately before it; index 3 still holds `}` but it is
+	// the newcomer. The old line moved to index 4.
+	const { store, snapshot } = snapshotOf([line("a"), line("}"), line("b"), line("}"), line("c")]);
+	const tag = snapshot.rows[3].tag;
+	const current = [line("a"), line("}"), line("b"), line("}"), line("}"), line("c")];
+	assert.throws(
+		() => resolveAnchor(snapshot, current, tag, store),
+		(error) => error.code === "E_STALE" || error.code === "E_AMBIG",
+	);
+});
+
+test("a unique line that gains duplicates keeps its tag only if it did not move", () => {
+	const { store, snapshot } = snapshotOf([line("a"), line("x"), line("b")]);
+	const tag = snapshot.rows[1].tag;
+	// The duplicate is added after the old line; the old line stays at its slot.
+	assert.equal(resolveAnchor(snapshot, [line("a"), line("x"), line("b"), line("x")], tag, store), 1);
+	// The old line moved; the content alone no longer identifies it.
+	assert.throws(
+		() => resolveAnchor(snapshot, [line("x"), line("a"), line("x"), line("b")], tag, store),
+		(error) => error.code === "E_AMBIG" || error.code === "E_STALE",
+	);
+});
+
+test("an inserted duplicate inside an identical run cannot reuse the old index", () => {
+	// Interior copies of a run have the same neighbours, so an at-index match is
+	// not proof that this is the same physical line. The group grew, and the tag
+	// must refuse rather than edit the newcomer.
+	const { store, snapshot } = snapshotOf([line("a"), line("x"), line("x"), line("x"), line("b")]);
+	const tag = snapshot.rows[2].tag;
+	const current = [line("a"), line("x"), line("x"), line("x"), line("x"), line("b")];
+	assert.throws(
+		() => resolveAnchor(snapshot, current, tag, store),
+		(error) => error.code === "E_AMBIG" || error.code === "E_STALE",
+	);
+});
+
+test("a replaced copy plus a new copy at the boundary retires the group", () => {
+	// Group size is still two, but the first x became y and a new x appeared at
+	// the end. The second old x's neighbours (x, null) now describe the newcomer,
+	// so a one-row fingerprint would edit a line the model never saw. A perfect
+	// matching is impossible because the old first x has no candidate; the whole
+	// group retires.
+	const { store, snapshot } = snapshotOf([line("x"), line("x")]);
+	const current = [line("y"), line("x"), line("x")];
+	for (const row of snapshot.rows) {
+		assert.throws(
+			() => resolveAnchor(snapshot, current, row.tag, store),
+			(error) => error.code === "E_STALE" || error.code === "E_AMBIG",
+		);
+	}
+	const after = store.rowsFor(snapshot.abs, current);
+	for (const row of snapshot.rows) {
+		assert.equal(after.some((candidate) => candidate.tag === row.tag), false);
+	}
+});
+
+test("an inserted duplicate at the front of a run retires the old tags", () => {
+	// Both old x rows had only x/null around them. A copy inserted at the front
+	// gives the newcomer exactly the old first row's neighbours, so no
+	// neighbour fingerprint can tell them apart; the group changed size, so the
+	// old tags must refuse instead of guessing.
+	const { store, snapshot } = snapshotOf([line("x"), line("x")]);
+	const current = [line("x"), line("x"), line("x")];
+	for (const row of snapshot.rows) {
+		assert.throws(
+			() => resolveAnchor(snapshot, current, row.tag, store),
+			(error) => error.code === "E_AMBIG" || error.code === "E_STALE",
+		);
+	}
+	const after = store.rowsFor(snapshot.abs, current);
+	for (const row of snapshot.rows) {
+		assert.equal(after.some((candidate) => candidate.tag === row.tag), false);
+	}
+});
+
+test("an anchor is not reissued to a different physical duplicate", () => {
+	// Replacing the first x leaves the other x at a new k. The old tag for the
+	// first x must not be re-pinned there. The survivor may get a fresh tag; the
+	// important part is that the dead tag is not authorized again.
+	const { store, snapshot } = snapshotOf([line("x"), line("a"), line("x")]);
+	const first = snapshot.rows[0];
+	const current = [line("y"), line("a"), line("x")];
+	const after = store.rowsFor(snapshot.abs, current);
+	assert.notEqual(after[2].tag, first.tag);
+	assert.equal(store.put({ abs: snapshot.abs, display: snapshot.display, lines: current, rows: after, served: [2] }).tags.has(first.tag), false);
+});
+
 test("anchors are stable across a rebuild", () => {
 	const lines = [line("a"), line("b"), line("a")];
 	assert.deepEqual(buildAnchorRows(lines).map((r) => r.tag), buildAnchorRows(lines).map((r) => r.tag));
