@@ -15,7 +15,7 @@ Returns \`<path> · <n> lines\` then one row per line:
 
 - The first 3 characters are the anchor. They are file-scoped and session-scoped.
 - No line numbers: an anchor is the address, so nothing rots when lines shift.
-- \`offset\`: a JSON number is a 1-based line, and so is a string holding only a number (\`"2"\`, \`"2.0"\`) unless that 3-character string is an anchor here or in another file. Any other string is a 3-character anchor. A full row is accepted; a leading \`+ \` from a diff is ignored; the text before \`│\` must be exactly 3 characters.
+- \`offset\`: a JSON number is a 1-based line, and so is a string holding only a number (\`"2"\`, \`"2.0"\`) unless that 3-character string is an anchor here or in another file; prefer a plain number, and leave strings for anchors. Any other string is a 3-character anchor. A full row is accepted; a leading \`+ \` from a diff is ignored; the text before \`│\` must be exactly 3 characters.
 - Default cap: 2000 lines or 50KB, whichever comes first, with a continuation hint.
 - A single line over 50KB is shown as a placeholder that keeps its anchor, so it can still be replaced.
 - Empty files return one row with an empty body; edit that anchor to write content.
