@@ -2,6 +2,10 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.4.2 — 2026-12-13
+
+**The `offset` line now asks for the unambiguous form.** 0.4.1 accepted a quoted number, but "number or quoted digits" read as two equal options — and a quoted number is the only form that can collide with an all-digit anchor. The description and the schema field now say `number = line (prefer it; quoted numbers also work); other string = HASH`, so strings stay reserved for anchors while the fallback remains invisible tolerance. Help and both READMEs say the same in full. Resident prompt grows 586 → **595** (read 220, edit 375; built-in 454); behaviour, tests (156) and error messages are unchanged.
+
 ## 0.4.1 — 2026-12-13
 
 **A quoted line number is a line now, and the prompt stops leaving three traps unlabelled.** Reported from a field test: every `offset` sent as a string — `"2"`, `"2.0"`, with or without `limit` — came back `E_UNKNOWN: 2 is not an anchor`, so paginating a file by line was impossible for a client that serialises numbers as strings.
