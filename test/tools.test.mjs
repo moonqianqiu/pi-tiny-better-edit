@@ -269,16 +269,61 @@ test("an edit that needs rows for a file past the anchor space writes nothing", 
 	}
 });
 
-test("a string offset is an anchor; a line number is a JSON number", async () => {
-	const ws = await workspace("one\ntwo\nthree\n");
+/**
+ * A one-line text whose tag is three digits, for this file's scope. Such a tag
+ * is both a valid anchor and a plausible line number, which is exactly the
+ * ambiguity the quoted-number rule has to resolve the same way every run.
+ */
+function digitTagText(scope) {
+	for (let n = 0; n < 4096; n++) {
+		const text = `digit ${n}`;
+		const tag = buildAnchorRows([{ text, eol: "\n" }], [], [], scope)[0].tag;
+		if (/^\d{3}$/.test(tag)) return { text, tag };
+	}
+	throw new Error("no all-digit tag among 4096 single-line texts");
+}
+
+test("a string holding only a number is a line, but a real anchor still wins", async () => {
+	const ws = await workspace("one\ntwo\nthree\nfour\nfive\n");
 	try {
 		const rows = rowsOf(await ws.read({ path: "a.ts" }));
-		const fromAnchor = await ws.read({ path: "a.ts", offset: anchorOf(rows[1]), limit: 1 });
-		assert.match(plain(fromAnchor), /^a\.ts · lines 2-2 of 3\n/);
+		const quoted = await ws.read({ path: "a.ts", offset: "2", limit: 1 });
+		assert.match(plain(quoted), /^a\.ts · lines 2-2 of 5\n/);
+		const padded = await ws.read({ path: "a.ts", offset: " 4 ", limit: 1 });
+		assert.match(plain(padded), /^a\.ts · lines 4-4 of 5\n/);
+		const decimal = await ws.read({ path: "a.ts", offset: "2.0", limit: 1 });
+		assert.match(plain(decimal), /^a\.ts · lines 2-2 of 5\n/);
+		const byAnchor = await ws.read({ path: "a.ts", offset: anchorOf(rows[1]), limit: 1 });
+		assert.match(plain(byAnchor), /^a\.ts · lines 2-2 of 5\n/);
 
+		// A tag that happens to be all digits is still an anchor: the lookup runs
+		// before the number fallback, or line 123 would shadow its own row.
+		const { text, tag } = digitTagText(await realpath(ws.file));
+		await writeFile(ws.file, `${text}\ntail\n`, "utf-8");
+		await ws.read({ path: "a.ts" });
+		const byTag = await ws.read({ path: "a.ts", offset: tag, limit: 1 });
+		assert.match(plain(byTag), new RegExp(`^a\\.ts · lines 1-1 of 2\\n${tag}│`));
+
+		// Anything that is not a whole number stays on the anchor path.
+		await assert.rejects(() => ws.read({ path: "a.ts", offset: "12x" }), /E_UNKNOWN/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a quoted digit tag from another file is E_FOREIGN, not a line number", async () => {
+	const ws = await workspace("one\ntwo\n");
+	try {
+		await ws.read({ path: "a.ts" });
+		const other = join(ws.dir, "b.ts");
+		await writeFile(other, "x\n", "utf-8");
+		const { text, tag } = digitTagText(await realpath(other));
+		await writeFile(other, `${text}\n`, "utf-8");
+		await ws.read({ path: "b.ts" });
+		// "Wrong file" is more useful news than silently serving line 123.
 		await assert.rejects(
-			() => ws.read({ path: "a.ts", offset: "2" }),
-			(err) => err.code === "E_UNKNOWN" && /JSON number/.test(err.message),
+			() => ws.read({ path: "a.ts", offset: tag }),
+			(err) => err.code === "E_FOREIGN" && /b\.ts/.test(err.message),
 		);
 	} finally {
 		await ws.cleanup();

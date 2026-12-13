@@ -14,7 +14,7 @@ const ANCHOR_HINT = "the 3 characters before \u2502";
 export const READ_DESCRIPTION = [
 	"Read a text file as `HASH\u2502content` rows.",
 	`Keep a row's HASH for \`edit\`; it is ${ANCHOR_HINT}.`,
-	"`offset`: number = line, string = HASH.",
+	"`offset`: number or quoted digits = line, other string = HASH.",
 	"Images return as attachments; binary, UTF-16/32 and directories are refused.",
 ].join(" ");
 
@@ -38,6 +38,7 @@ export const EDIT_DESCRIPTION = [
 	"Anchors come from `read`.",
 	"All edits are checked against the file as you read it: all apply, or none written.",
 	"The reply is a diff whose rows carry fresh anchors, so no re-read is needed.",
+	"`undo: true` reverts the last edit of this file.",
 ].join(" ");
 
 export const EDIT_EXAMPLE = '{"path":"a.ts","edits":[{"from":"k9b","text":"  return 1;"}]}';
@@ -54,7 +55,7 @@ export const EDIT_GUIDELINES: string[] = [
 export const readSchema = Type.Object({
 	path: Type.String({ description: "File path" }),
 	offset: Type.Optional(
-		Type.Union([Type.Number(), Type.String()], { description: "1-based line (number) or 3-char anchor (string)" }),
+		Type.Union([Type.Number(), Type.String()], { description: "1-based line (number or quoted digits) or 3-char anchor (string)" }),
 	),
 	limit: Type.Optional(Type.Number({ description: "Max lines to return" })),
 	anchors: Type.Optional(
@@ -66,7 +67,9 @@ export const readSchema = Type.Object({
 const editItemSchema = Type.Object({
 	from: Type.String({ description: "First anchor of the range" }),
 	to: Type.Optional(Type.String({ description: "Last anchor, inclusive (default: from)" })),
-	text: Type.Optional(Type.String({ description: "Replacement lines joined by \\n; empty deletes" })),
+	text: Type.Optional(
+		Type.String({ description: "Replacement content only, no HASH\u2502 prefix, lines joined by \\n; empty deletes" }),
+	),
 	at: Type.Optional(
 		Type.Union([Type.Literal("before"), Type.Literal("after")], {
 			description: "Insert next to the range instead of replacing it",

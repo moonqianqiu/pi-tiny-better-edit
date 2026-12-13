@@ -191,4 +191,20 @@ await run({
 	},
 });
 
+// 4. A quoted line number reaches the page, and its anchors edit that page. Some
+// clients serialise a number|string field as a string; `"2"` must not become
+// "2 is not an anchor".
+await run({
+	name: "a quoted line number pages a file",
+	files: { "a.ts": "one\ntwo\nthree\nfour\n" },
+	prompt: "rename the second line",
+	expected: "one\n# TWO\nthree\nfour\n",
+	async script(results) {
+		if (results.length === 0) return { name: "read", args: { path: "a.ts", offset: "2", limit: 1 } };
+		if (results.length > 1) return { text: "done" };
+		if (!/a\.ts · lines 2-2 of 4/.test(results[0])) throw new Error(`expected line 2, got:\n${results[0]}`);
+		return { name: "edit", args: { path: "a.ts", edits: [{ from: anchorFor(results[0], "two"), text: "# TWO" }] } };
+	},
+});
+
 console.log("all scenarios passed");

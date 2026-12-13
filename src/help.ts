@@ -15,7 +15,7 @@ Returns \`<path> · <n> lines\` then one row per line:
 
 - The first 3 characters are the anchor. They are file-scoped and session-scoped.
 - No line numbers: an anchor is the address, so nothing rots when lines shift.
-- \`offset\`: a JSON number is a 1-based line; a string is always a 3-character anchor. A full row is accepted; a leading \`+ \` from a diff is ignored; the text before \`│\` must be exactly 3 characters.
+- \`offset\`: a JSON number is a 1-based line, and so is a string holding only a number (\`"2"\`, \`"2.0"\`) unless that 3-character string is an anchor here or in another file. Any other string is a 3-character anchor. A full row is accepted; a leading \`+ \` from a diff is ignored; the text before \`│\` must be exactly 3 characters.
 - Default cap: 2000 lines or 50KB, whichever comes first, with a continuation hint.
 - A single line over 50KB is shown as a placeholder that keeps its anchor, so it can still be replaced.
 - Empty files return one row with an empty body; edit that anchor to write content.
@@ -30,7 +30,7 @@ Returns \`<path> · <n> lines\` then one row per line:
 - \`from\`/\`to\` are inclusive anchors. \`to\` defaults to \`from\` (one line).
 - A range is one object: if a line *between* \`from\` and \`to\` was inserted, deleted or rewritten since you read it, the whole edit is refused (\`E_STALE\`) with that window. Both endpoints still matching is not enough.
 - A range must also be served end to end: reading 1–100 and then 201–300 does not make 101–200 editable. A range over that gap is refused with the window to read first. An \`at\` insertion only needs the two ends: nothing of the range is rewritten.
-- \`text\` is file content, lines joined by \`\\n\`. Empty (or omitted) \`text\` deletes the range; an omitted one is called out in the result so you can \`undo\` it.
+- \`text\` is file content, lines joined by \`\\n\`: send what follows \`│\`, never the anchor with it. Empty (or omitted) \`text\` deletes the range; an omitted one is called out in the result so you can \`undo\` it.
 - \`at: "before" | "after"\` inserts next to the range instead of replacing it; the new lines copy the anchor line's ending.
 - Every edit is resolved against the state you read. All of them apply, or none.
 - Overlapping ranges are refused before anything is written.

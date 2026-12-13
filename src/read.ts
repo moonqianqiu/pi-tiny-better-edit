@@ -85,6 +85,20 @@ function linesLabel(count: number): string {
 	return `${count} ${count === 1 ? "line" : "lines"}`;
 }
 
+/**
+ * A quoted 1-based line. The schema accepts a number or an anchor string, and a
+ * client that treats `number | string` as "string" turns `2` into `"2"`; a 1- or
+ * 2-character string can never be an anchor, so reading it as a line loses
+ * nothing. Anything that is not a whole number (`"12x"`, `"2 3"`, an anchor)
+ * stays on the anchor path.
+ */
+function quotedLine(offset: string): number | undefined {
+	const trimmed = offset.trim();
+	if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return undefined;
+	const line = Number(trimmed);
+	return Number.isFinite(line) ? line : undefined;
+}
+
 async function readFileAsRows(
 	rawPath: string,
 	offset: number | string | undefined,
@@ -163,16 +177,24 @@ async function readFileAsRows(
 		// A pasted row is "tag│content"; only the tag part is the anchor.
 		const anchor = normalizeRowAnchor(offset);
 		const row = rows.find((candidate) => candidate.tag === anchor);
-		if (!row) {
+		if (row) {
+			start = row.index;
+		} else {
+			// A foreign anchor is named before a quoted number is read as a line:
+			// `"123"` may be another file's tag, and "wrong file" is the more useful
+			// news than silently serving line 123.
 			const foreign = snapshots.findForeign(anchor, abs);
 			if (foreign) {
 				throw new ToolError("E_FOREIGN", `${anchor} belongs to ${foreign.display}, not ${display}.`);
 			}
-			throw new ToolError("E_UNKNOWN", `${anchor} is not an anchor of ${display}.`, {
-				next: "Read the file again (anchors are on by default) and use a 3-character anchor from its rows; pass a JSON number for a line offset.",
-			});
+			const line = quotedLine(offset);
+			if (line === undefined) {
+				throw new ToolError("E_UNKNOWN", `${anchor} is not an anchor of ${display}.`, {
+					next: "Read the file again (anchors are on by default) and use a 3-character anchor from its rows; pass a JSON number for a line offset.",
+				});
+			}
+			start = Math.max(0, Math.floor(line) - 1);
 		}
-		start = row.index;
 	} else if (typeof offset === "number" && Number.isFinite(offset)) {
 		start = Math.max(0, Math.floor(offset) - 1);
 	}

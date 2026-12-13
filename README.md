@@ -6,7 +6,7 @@
 
 `read` and `edit` for [pi](https://pi.dev), replaced by an anchor protocol: the model addresses a line by a 3-character hash instead of reproducing its old text, and every refusal comes back with the rows needed to retry.
 
-Both tools cost **557 tokens** of always-on prompt, against 454 for the built-in pair. The delta covers the plain-read flag and its discipline, the `offset` type contract, and the read/edit behavior notes; the measured split is in [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md).
+Both tools cost **586 tokens** of always-on prompt, against 454 for the built-in pair. The delta covers the plain-read flag and its discipline, the `offset` type contract, and the read/edit behavior notes; the measured split is in [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md).
 
 ```
 y5r│        return 1;
@@ -49,7 +49,7 @@ d2x│export function total(items) {
 
 - The 3 characters before `│` are the anchor. No line numbers: an anchor is the address, so nothing rots when lines shift.
 - Anchors are scoped to one session and one file: the same text in two files gets different anchors, so one file's anchor is refused on another (`E_FOREIGN`) instead of landing on a line that merely has the same text.
-- `offset`: a JSON number is a 1-based line; a string is always a 3-character anchor. A full row works too — a leading `+ ` diff marker is ignored; the text before `│` must be exactly 3 characters.
+- `offset`: a JSON number is a 1-based line, and so is a string holding only a number (`"2"`, `"2.0"`, `" 4 "`) — unless that string is an anchor of this file or of another one, which is looked up and wins. Any other string is a 3-character anchor. A full row works too — a leading `+ ` diff marker is ignored; the text before `│` must be exactly 3 characters.
 - 2000 lines / 50 KB cap with a continuation hint; a single oversized line keeps its anchor and is replaced as a placeholder.
 - Images come back as attachments, fitted to the model's own limits (an oversized one is resized and the row says by how much; a model that cannot see images still gets the file). Binary, directories, and UTF-16/32 are refused.
 
@@ -104,7 +104,7 @@ Real tokenizer, real tool executions — not character estimates:
 
 | | this plugin | built-in |
 |---|---:|---:|
-| resident prompt (read + edit) | **557** | 454 |
+| resident prompt (read + edit) | **586** | 454 |
 | `read`, 173-line file | 2,336 | 1,764 |
 | `read`, 173-line file, `anchors: false` | 1,774 | 1,764 |
 | `edit` args, one line | 47 | 71 |
