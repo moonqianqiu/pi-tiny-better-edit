@@ -403,6 +403,7 @@ lock.ts        跨进程文件锁（O_EXCL，覆盖读→写整段）
 indent.ts      缩进漂移检测（只报告，不改字节）
 prompt.ts      两套 description / snippet / guidelines / schema（常驻成本都在这）
 help.ts        完整手册（仅 help 调用时返回）
+render.ts      TUI 标题与回执着色：沿用原生路径/链接，不承载协议
 ```
 
 `withFileMutationQueue` 不在这里自造：它是 pi 包根的公开导出，直接调用。
@@ -418,10 +419,11 @@ help.ts        完整手册（仅 help 调用时返回）
 ## 8. 关键实现约束
 
 1. **Node ≥ 22.19**，`"type": "module"`，TypeScript 源文件直接作为 `pi.extensions` 入口（与 lean 系列一致）
-2. 依赖仅 `typebox` 与 `@earendil-works/pi-coding-agent`（peer）
+2. 依赖仅 `typebox`、`@earendil-works/pi-coding-agent` 与 `@earendil-works/pi-tui`（peer）
 3. 不得引入 SQLite、不得写全局状态文件；状态只在进程内存
 4. 所有写操作必须经过 `withFileMutationQueue`
 5. 提示词文本以常量形式集中在一个文件，token 台账可被脚本读取核对
+6. TUI 渲染器无状态、不改 `content`，折叠密度留给压缩插件；标题路径与链接跟随内置工具
 
 ---
 
@@ -493,6 +495,7 @@ help.ts        完整手册（仅 help 调用时返回）
 | 图片压不进限制就不展示 | 原图必然超过刚失败的那个上限，塞进上下文只会换来整轮失败 | 纯文本降级已经写了原因；再往下就是“假装模型能看见” |
 | diff 最多 200 行（删、增、尾部上下文共用配额） | 回执不该比一次读取还长；截断处写明 `… diff truncated`，计数描述的是整个变更 | 按变更规模分级配额，或让模型传一个 `context` 参数——两者都要先有"这个模型能吞多少"的判据 |
 | 单行超过 50KB 只显示占位符 | 一行 60KB 的 JS 在本插件里没有可读性可言；保留锚点，仍可整行替换 | 按前 N 字符截断并保留锚点——那会让"抄回整行"变得危险，正是 `E_BAD_SHAPE` 要挡的 |
+| HTML 导出的 `edit` 走模板 fallback，不用本插件的 TUI renderer | 导出器把 `bash`/`read`/`write`/`edit`/`ls` 交给内置模板；自定义 renderer 只用于其它工具名 | 往 `details.diff` 塞 unified diff（已因折叠和 session 体积拒绝），或改上游白名单 |
 | 3 字符 tag 逐文件唯一，不是会话级唯一 | 文件身份（快照键）掺进锚点哈希（§3.2），所以 A、B 两个文件对同一行内容发出不同 tag；把 A 的 tag 用在 B 上必定 `E_FOREIGN`，只有 1/32768 量级的偶然（B 自己恰好也发出了同一个 tag）才可能落到 B 的某一行 | 要彻底关闭得做会话级分配表（跨文件状态，与"无跨进程/跨文件状态"的定位冲突）或加宽到 4 字符（每行约 +0.4 tok，正面撞 595 预算）；当前代价可接受，保留 |
 
 ---
