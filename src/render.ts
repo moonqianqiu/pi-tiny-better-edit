@@ -58,11 +58,12 @@ function paintLine(line: string, theme: Theme): string {
 
 export function renderEditCall(args: EditArgs, theme: Theme, context: RenderContext): Component {
 	const raw = typeof args?.path === "string" && args.path.length > 0 ? args.path : undefined;
-	// Argument deltas can arrive in fragments; a half path is worse than a dash.
-	const shown = raw && context.argsComplete ? shortenHomePath(raw) : "…";
-	const styled = theme.fg("accent", shown);
+	// Argument deltas can arrive in fragments; native edit shows plain "..." until
+	// the path settles, never a half-streamed path.
+	const shown = raw && context.argsComplete ? shortenHomePath(raw) : undefined;
+	const styled = shown === undefined ? theme.fg("toolOutput", "...") : theme.fg("accent", shown);
 	const linked =
-		raw && context.argsComplete && getCapabilities().hyperlinks
+		raw && shown !== undefined && getCapabilities().hyperlinks
 			? hyperlink(styled, pathToFileURL(resolvePath(raw, context.cwd)).href)
 			: styled;
 	return new Text(`${theme.fg("toolTitle", theme.bold("edit"))} ${linked}`, 0, 0);

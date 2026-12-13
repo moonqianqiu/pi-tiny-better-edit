@@ -30,11 +30,16 @@ const lines = (component) =>
 const body = (value) => `edited a.ts (-1 +1)\n${value}`;
 
 test("renderCall draws the native title, never a half-streamed path", () => {
-	const complete = lines(renderEditCall({ path: "a.ts" }, fakeTheme(), context()));
+	const theme = fakeTheme();
+	const complete = lines(renderEditCall({ path: "a.ts" }, theme, context()));
 	assert.deepEqual(complete, ["edit a.ts"]);
 
-	const streaming = lines(renderEditCall({ path: "a" }, fakeTheme(), context({ argsComplete: false })));
-	assert.deepEqual(streaming, ["edit …"]);
+	const streamingTheme = fakeTheme();
+	const streaming = lines(renderEditCall({ path: "a" }, streamingTheme, context({ argsComplete: false })));
+	assert.deepEqual(streaming, ["edit ..."]);
+	assert.ok(streamingTheme.tokens.includes("toolOutput"));
+	assert.ok(theme.tokens.includes("toolTitle"));
+	assert.ok(theme.tokens.includes("accent"));
 });
 
 test("renderCall shortens the home directory the way the built-in title does", () => {
