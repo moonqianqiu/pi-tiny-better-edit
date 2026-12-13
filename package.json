@@ -14,11 +14,15 @@
     "url": "https://github.com/moonqianqiu/pi-tiny-better-edit/issues"
   },
   "keywords": [
+    "pi",
+    "pi-coding-agent",
     "pi-package",
     "pi-extension",
     "hashline",
+    "hash-anchor",
     "edit",
-    "token-efficient"
+    "token-efficient",
+    "typescript"
   ],
   "files": [
     "index.ts",
