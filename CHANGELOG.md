@@ -2,6 +2,14 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.4.3 — 2026-12-13
+
+**Two regressions left by the quoted-line fallback: a retired all-digit tag could be read as a line, and a big file's plain-read escape hatch stayed closed for string offsets.** A post-release re-audit of 0.4.1 / 0.4.2 found both; each fix carries a regression test that was confirmed red against the 0.4.2 source.
+
+- **A retired all-digit anchor is no longer read as a line.** A line that once got an all-digit tag (about 3% of them), then changed, leaves that tag in the snapshot's dead set. 0.4.1 fell through to the number fallback there, so `read({offset: "059"})` silently served line 59 — a window the model never asked for. The string branch now checks this file's dead set before the fallback; a retired tag keeps `E_UNKNOWN`, as it did in 0.4.0.
+- **A quoted line number can use `anchors: false` past the anchor space again.** `needsRows` treated any string as a possible anchor, so `offset: "20000"` on a file over 32,768 lines forced the row build, hit `E_TOO_LARGE`, and `plainNumeric` refused the string — closing the exact escape hatch the error recommends, for exactly the clients that serialise numbers as strings. A quoted number no longer forces the build, and counts as plain-numeric for the bypass.
+- **Docs say "live" where the code means it.** Help and both READMEs now say a quoted number is a line unless it is this file's live anchor or another file's anchor (this-file dead tags are not accepted as lines). design §4.2, risks and decisions record the dead-before-number order and the quoted-number/bypass rule; `docs/audit-2026-12-13.md` gains §F; bench notes that the A/B totals were measured at 557 resident tokens, before the 595 prompt. Tests grow 156 → **158** (157 pass / 1 skipped); resident prompt is unchanged at **595**; `edit`'s `from` still has no numeric fallback.
+
 ## 0.4.2 — 2026-12-13
 
 **The `offset` line now asks for the unambiguous form.** 0.4.1 accepted a quoted number, but "number or quoted digits" read as two equal options — and a quoted number is the only form that can collide with an all-digit anchor. The description and the schema field now say `number = line (prefer it; quoted numbers also work); other string = HASH`, so strings stay reserved for anchors while the fallback remains invisible tolerance. Help and both READMEs say the same in full. Resident prompt grows 586 → **595** (read 220, edit 375; built-in 454); behaviour, tests (156) and error messages are unchanged.
