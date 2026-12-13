@@ -2,6 +2,10 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.3.10 — 2026-12-13
+
+**npm metadata only, no code change.** `keywords` grows 5 → 9 to line up with the GitHub topics: adds `pi` and `pi-coding-agent` (the terms people actually search), `hash-anchor` alongside `hashline`, and `typescript`. Registry metadata is fixed at publish time, so this release exists only to carry the wider keyword set to npm; `0.3.9` and `0.3.10` behave identically.
+
 ## 0.3.9 — 2026-12-11
 
 **Anchor identity is a physical line, not `(k, content)`.** A duplicate group that shrank, or a copy inserted at the old index, could leave the old tag pointing at another physical line with the same text; the edit then landed on a line the model never saw. Tags are now pinned only when the content and the recorded neighbours still match, and retired tags stay dead.
