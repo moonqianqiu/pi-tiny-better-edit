@@ -50,7 +50,7 @@
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-coding-agent": "^1.9.0",
+    "@earendil-works/pi-coding-agent": "^1.10.0",
     "@types/node": "22.19.19",
     "jiti": "2.7.0",
     "tiktoken": "^1.0.22",
