@@ -2,6 +2,14 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.5.0 — 2026-12-13
+
+**`edit` no longer opens to an empty body in the TUI.** Pi's built-in edit renderer only reads `details.diff` and `edits[].oldText/newText`; tiny's result keeps the diff in `content` with tags, and its parameters are `from`/`text`/`at`, so expanding the line showed only `edit <path>`. The tool now carries its own `renderCall`/`renderResult`, so Pi stops falling back to the built-in pair.
+
+- **Native shape, no folding policy.** The title is `edit <display path>`, the body is the receipt text line by line (`-` removed, `+` added, context and `tag│` dim). Collapsed and expanded draw the same full receipt, which is what the built-in edit does; density is left to plugins such as `pi-compact-tools`, which can still replace the collapsed line. `renderShell` is not set, so the host keeps its default shell, background and padding.
+- **Cheap paths stay cheap.** A successful edit drops the redundant `edited <path> (-N +M)` summary line only when the body really has diff lines; undo, help and errors keep their text, coloured by `error`/`toolOutput`. `isPartial` draws nothing, and the renderer is stateless — grouped rendering calls it without host state.
+- **No protocol change.** `content`, anchors, apply/lock/snapshot/undo are untouched; resident prompt stays **595** (read 220 / edit 375; built-in 454). Tests grow 158 → **164** (163 pass / 1 skipped), including six renderer cases. `@earendil-works/pi-tui >=1.8.0` joins the peer set because the renderer uses its `Text`; `@earendil-works/pi-coding-agent` was already at `>=1.8.0`, which has all three hooks.
+
 ## 0.4.3 — 2026-12-13
 
 **Two regressions left by the quoted-line fallback: a retired all-digit tag could be read as a line, and a big file's plain-read escape hatch stayed closed for string offsets.** A post-release re-audit of 0.4.1 / 0.4.2 found both; each fix carries a regression test that was confirmed red against the 0.4.2 source.

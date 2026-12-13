@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createJiti } from "jiti";
+
+const jiti = createJiti(import.meta.url);
+const { renderEditCall, renderEditResult } = await jiti.import("../src/render.ts");
+
+/** Identity colors, plus the tokens each call asked for. */
+function fakeTheme(tokens = []) {
+	return {
+		tokens,
+		fg(token, text) {
+			tokens.push(token);
+			return text;
+		},
+		bold(text) {
+			return text;
+		},
+	};
+}
+
+const cwd = process.cwd();
+const context = (overrides = {}) => ({ cwd, argsComplete: true, isError: false, ...overrides });
+const text = (value) => [{ type: "text", text: value }];
+const lines = (component) => component.render(200).map((line) => line.trimEnd());
+const body = (value) => `edited a.ts (-1 +1)\n${value}`;
+
+test("renderCall draws the native title, never a half-streamed path", () => {
+	const complete = lines(renderEditCall({ path: "a.ts" }, fakeTheme(), context()));
+	assert.deepEqual(complete, ["edit a.ts"]);
+
+	const streaming = lines(renderEditCall({ path: "a" }, fakeTheme(), context({ argsComplete: false })));
+	assert.deepEqual(streaming, ["edit …"]);
+});
+
+test("the result body is the receipt diff, and expanded does not change it", () => {
+	const receipt = body("- 0hr│alpha-1b\n+ p0x│alpha-1");
+	for (const expanded of [false, true]) {
+		const component = renderEditResult({ content: text(receipt) }, { expanded, isPartial: false }, fakeTheme(), context());
+		const rendered = lines(component);
+		assert.equal(rendered.length, 3, "one spacer plus both changed rows");
+		assert.equal(rendered[0], "", "native edit separates the title from the diff");
+		assert.match(rendered[1], /^- 0hr│alpha-1b$/);
+		assert.match(rendered[2], /^\+ p0x│alpha-1$/);
+	}
+});
+
+test("removed, added and context rows use the diff colors, and tags are dim", () => {
+	const theme = fakeTheme();
+	const receipt = body("- 0hr│alpha-1b\n+ p0x│alpha-1\n  z9k│kept");
+	lines(renderEditResult({ content: text(receipt) }, { expanded: false, isPartial: false }, theme, context()));
+	for (const token of ["toolDiffRemoved", "toolDiffAdded", "toolDiffContext", "dim"]) {
+		assert.ok(theme.tokens.includes(token), `expected ${token} to be used`);
+	}
+});
+
+test("help and undo keep their only line and use no diff colors", () => {
+	const words = "undone a.ts";
+	const theme = fakeTheme();
+	const rendered = lines(renderEditResult({ content: text(words) }, { expanded: false, isPartial: false }, theme, context()));
+	assert.deepEqual(rendered, ["", words]);
+	for (const token of ["toolDiffRemoved", "toolDiffAdded", "toolDiffContext"]) {
+		assert.equal(theme.tokens.includes(token), false, `${token} must not color a non-diff result`);
+	}
+	assert.ok(theme.tokens.includes("toolOutput"));
+});
+
+test("errors use the error color only and keep the message", () => {
+	const theme = fakeTheme();
+	const message = "E_STALE: a.ts changed since you read it";
+	const rendered = lines(
+		renderEditResult({ content: text(message) }, { expanded: true, isPartial: false }, theme, context({ isError: true })),
+	);
+	assert.deepEqual(rendered, ["", message]);
+	assert.ok(theme.tokens.includes("error"));
+	for (const token of ["toolDiffRemoved", "toolDiffAdded", "toolDiffContext"]) {
+		assert.equal(theme.tokens.includes(token), false, `${token} must not color an error`);
+	}
+});
+
+test("a partial result draws no rows, so only the title is visible", () => {
+	const theme = fakeTheme();
+	const rendered = lines(renderEditResult({ content: text("edited a.ts (-1 +1)") }, { expanded: true, isPartial: true }, theme, context()));
+	assert.deepEqual(rendered, []);
+	assert.equal(theme.tokens.length, 0);
+});

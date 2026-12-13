@@ -25,6 +25,7 @@ import {
 	writeFileAtomic,
 } from "./bytes.ts";
 import { renderDiff } from "./diff.ts";
+import { renderEditCall, renderEditResult } from "./render.ts";
 import { ToolError, renderUnknown } from "./errors.ts";
 import { displayPath, realPath, resolvePath } from "./paths.ts";
 import { EDIT_DESCRIPTION, EDIT_EXAMPLE, EDIT_GUIDELINES, EDIT_SNIPPET, editSchema } from "./prompt.ts";
@@ -162,6 +163,8 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 		parameters: editSchema,
 		constrainedSampling: { type: "json_schema" as const, strict: "prefer" as const },
 		prepareArguments: prepareEditArguments,
+		renderCall: renderEditCall,
+		renderResult: renderEditResult,
 		async execute(
 			_toolCallId: string,
 			rawParams: EditParams,

@@ -1,0 +1,86 @@
+/**
+ * TUI renderers for `read`'s sibling, `edit`.
+ *
+ * The model-visible content is the receipt in `result.content`: an `edited
+ * <path> (-N +M)` summary followed by `-`/`+`/context rows carrying anchors.
+ * Pi's built-in edit renderer only understands `details.diff` and exact-text
+ * arguments, so without these two functions it draws a title and no body. These
+ * renderers only draw that existing receipt; they add no protocol and never
+ * change what the model sees.
+ *
+ * They deliberately have no expanded/collapsed policy: Pi's native edit shows
+ * its full diff in both states, and compact-tools owns row density when
+ * installed. The default shell supplies the background and horizontal padding.
+ */
+
+import type { AgentToolResult, Theme, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
+import { Text, type Component } from "@earendil-works/pi-tui";
+import { displayPath, resolvePath } from "./paths.ts";
+import { ANCHOR_LENGTH, SEP } from "./protocol.ts";
+
+type EditArgs = { path?: unknown };
+/** The part of `ToolRenderContext` these two pure renderers read. */
+type RenderContext = { cwd: string; argsComplete: boolean; isError: boolean };
+
+/** Nothing to draw. `Text("")` can still occupy a row; this occupies none. */
+const ZERO: Component = {
+	render: () => [],
+	invalidate: () => {},
+};
+
+const SUMMARY = /^edited .+ \(-\d+ \+\d+\)$/;
+const CHANGED = /^[-+] /;
+
+function receiptText(result: AgentToolResult<unknown>): string {
+	return result.content
+		.filter((part): part is { type: "text"; text: string } => part.type === "text")
+		.map((part) => part.text)
+		.join("\n");
+}
+
+/** The row part after the mark: `tag│content`, or something the diff appends. */
+function paintRow(mark: string, rest: string, token: "toolDiffRemoved" | "toolDiffAdded" | "toolDiffContext", theme: Theme): string {
+	const tag = rest.slice(0, ANCHOR_LENGTH + 1);
+	if (tag.length === ANCHOR_LENGTH + 1 && tag.endsWith(SEP)) {
+		return theme.fg(token, mark) + theme.fg("dim", tag) + theme.fg(token, rest.slice(ANCHOR_LENGTH + 1));
+	}
+	return theme.fg(token, mark + rest);
+}
+
+function paintLine(line: string, theme: Theme): string {
+	const mark = line.slice(0, 1);
+	if (mark === "-" || mark === "+") {
+		return paintRow(line.slice(0, 2), line.slice(2), mark === "-" ? "toolDiffRemoved" : "toolDiffAdded", theme);
+	}
+	if (line.startsWith("  ")) return paintRow("  ", line.slice(2), "toolDiffContext", theme);
+	return theme.fg("toolDiffContext", line);
+}
+
+export function renderEditCall(args: EditArgs, theme: Theme, context: RenderContext): Component {
+	const raw = typeof args?.path === "string" && args.path.length > 0 ? args.path : undefined;
+	// Argument deltas can arrive in fragments; a half path is worse than a dash.
+	const shown = raw && context.argsComplete ? displayPath(resolvePath(raw, context.cwd), context.cwd) : "…";
+	return new Text(`${theme.fg("toolTitle", theme.bold("edit"))} ${theme.fg("accent", shown)}`, 0, 0);
+}
+
+export function renderEditResult(
+	result: AgentToolResult<unknown>,
+	options: ToolRenderResultOptions,
+	theme: Theme,
+	context: RenderContext,
+): Component {
+	if (options.isPartial) return ZERO;
+	const text = receiptText(result);
+	if (text.trim().length === 0) return ZERO;
+	if (context.isError) return new Text(`\n${theme.fg("error", text)}`, 0, 0);
+
+	const lines = text.split("\n");
+	// A successful edit with a body is the only shape whose summary is duplicated
+	// by the title. undo and help have no diff: dropping their only line would eat
+	// the whole result.
+	const hasDiff = lines.some((line) => CHANGED.test(line));
+	if (!hasDiff) return new Text(`\n${theme.fg("toolOutput", text)}`, 0, 0);
+
+	const body = SUMMARY.test(lines[0]) ? lines.slice(1) : lines;
+	return new Text(`\n${body.map((line) => paintLine(line, theme)).join("\n")}`, 0, 0);
+}

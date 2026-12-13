@@ -73,6 +73,7 @@ edited src/cart.ts (-1 +1)
 - All edits in one call are resolved against the state you read, then applied bottom-up or not at all. Overlaps are refused before anything is written.
 - The diff carries fresh anchors, so a chained edit needs no second read.
 - `undo: true` reverts this session's last edit of that file, refused if the file changed since. Undo records are session-local and bounded (64 files / 64MB); older files can lose their undo, while the edit that just succeeded is always kept.
+- In the TUI the edit line draws its own title and the full receipt, the way the built-in edit does; collapsed density is left to a compacting plugin rather than decided here.
 
 ## When something is wrong
 
