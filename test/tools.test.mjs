@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, lstat, realpath, symlink, truncate, unlink, writeFile } from "node:fs/promises";
+import { appendFile, lstat, readFile, realpath, symlink, truncate, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
@@ -9,26 +9,63 @@ const jiti = createJiti(import.meta.url);
 const { buildAnchorRows } = await jiti.import("../src/protocol.ts");
 const { MAX_FILE_BYTES } = await jiti.import("../src/bytes.ts");
 
-test("an anchor keeps its line when a colliding line is added above it", async () => {
-	// `line 18` and `line 141` land on the same 3-character tag (`qez`): a birthday
-	// collision in a 32,768-tag space, found once and pinned here. Alone in the
-	// file, `line 18` owns `qez`. Re-reading after `line 141` is inserted above it
-	// must not hand `qez` to the newcomer — the model's anchor would keep working
-	// and quietly name a different line.
-	const [collidesA, collidesB] = [buildAnchorRows([{ text: "line 18", eol: "\n" }])[0].tag, buildAnchorRows([{ text: "line 141", eol: "\n" }])[0].tag];
-	assert.equal(collidesA, collidesB, "the pinned pair still collides, or this test proves nothing");
+/**
+ * Two single-line texts whose first tag collides for this file's scope. Tags are
+ * per-file since 0.4.0 — the snapshot key is part of the hash — so the pair this
+ * test used to pin (`line 18` / `line 141`) only collides outside a session.
+ * Searching at run time keeps the collision real; asserting the pinned pair
+ * would pass while no longer exercising a collision at all.
+ */
+function collisionPair(scope) {
+	const seen = new Map();
+	for (let n = 0; n < 4096; n++) {
+		const text = `line ${n}`;
+		const tag = buildAnchorRows([{ text, eol: "\n" }], [], [], scope)[0].tag;
+		const earlier = seen.get(tag);
+		if (earlier !== undefined) return { held: earlier, newcomer: text, tag };
+		seen.set(tag, text);
+	}
+	throw new Error("no colliding pair among 4096 single-line files");
+}
 
-	const ws = await workspace("line 18\n");
+test("an anchor keeps its line when a colliding line is added above it", async () => {
+	// Alone in the file, `held` owns `tag`. Re-reading after `newcomer` is
+	// inserted above it must not hand `tag` to the newcomer — the model's anchor
+	// would keep working and quietly name a different line.
+	const ws = await workspace("");
 	try {
+		const { held: heldText, newcomer, tag } = collisionPair(await realpath(ws.file));
+		await writeFile(ws.file, `${heldText}\n`, "utf-8");
 		const held = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
-		await writeFile(ws.file, "line 141\nline 18\n", "utf-8");
+		assert.equal(held, tag, "the pair collides in this file's scope, or this test proves nothing");
+		await writeFile(ws.file, `${newcomer}\n${heldText}\n`, "utf-8");
 		const rows = rowsOf(await ws.read({ path: "a.ts" }));
 		assert.equal(anchorOf(rows[1]), held, "the line the model holds keeps its tag");
-		const result = await ws.edit({ path: "a.ts", edits: [{ from: held, text: "LINE 18" }] });
-		assert.equal(await ws.text(), "line 141\nLINE 18\n", "and the tag still edits that line");
+		const result = await ws.edit({ path: "a.ts", edits: [{ from: held, text: "HELD" }] });
+		assert.equal(await ws.text(), `${newcomer}\nHELD\n`, "and the tag still edits that line");
 		// The removed row must show the tag the model actually holds, not a tag
 		// freshly derived from `before` with the collision resolved the other way.
-		assert.match(plain(result), new RegExp(`- ${held}\\u2502line 18`));
+		assert.match(plain(result), new RegExp(`- ${held}\\u2502${heldText}`));
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a - row built after an unread change still shows the tag the model holds", async () => {
+	// The file grew between the read and the edit, so the diff cannot print the
+	// snapshot's rows: its lines are the old file. The rebuild has to reserve the
+// session's tags, or the colliding newcomer takes the tag and the removed row
+// carries a tag the model never saw.
+	const ws = await workspace("");
+	try {
+		const { held: heldText, newcomer, tag } = collisionPair(await realpath(ws.file));
+		await writeFile(ws.file, `${heldText}\n`, "utf-8");
+		const held = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
+		assert.equal(held, tag, "the pair collides in this file's scope, or this test proves nothing");
+		await writeFile(ws.file, `${newcomer}\n${heldText}\n`, "utf-8");
+		const result = await ws.edit({ path: "a.ts", edits: [{ from: held, text: "HELD" }] });
+		assert.equal(await ws.text(), `${newcomer}\nHELD\n`);
+		assert.match(plain(result), new RegExp(`- ${held}\\u2502${heldText}`), "the removed row is the tag the model holds");
 	} finally {
 		await ws.cleanup();
 	}
@@ -135,7 +172,7 @@ test("a plain read can read past the anchor space, an anchored one cannot", asyn
 
 		await assert.rejects(
 			() => ws.read({ path: "a.ts" }),
-			(err) => err.code === "E_TOO_LARGE" && /32768/.test(err.message),
+			(err) => err.code === "E_TOO_LARGE" && /32768/.test(err.message) && /anchors: false/.test(err.message),
 		);
 	} finally {
 		await ws.cleanup();
@@ -353,6 +390,119 @@ test("a line that moved is edited in its new position", async () => {
 		await writeFile(ws.file, "zero\none\ntwo\nthree\n", "utf-8");
 		await ws.edit({ path: "a.ts", edits: [{ from: target, text: "TWO" }] });
 		assert.equal(await ws.text(), "zero\none\nTWO\nthree\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a range whose interior changed on disk writes nothing", async () => {
+	// Both endpoints are still there, but a line the model never saw was inserted
+	// between them. Applying the range would delete that line silently, so the
+	// whole edit has to be refused and the current window handed back.
+	const ws = await workspace("A\nB\nC\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await writeFile(ws.file, "A\nB\nZ\nC\n", "utf-8");
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), to: anchorOf(rows[2]), text: "X" }] }),
+			(error) => error.code === "E_STALE" && /Z/.test(error.message),
+		);
+		assert.equal(await ws.text(), "A\nB\nZ\nC\n", "the refusal wrote nothing");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a range that only moved as a block still applies", async () => {
+	// Unrelated lines inserted above shift every index; the interior is intact,
+	// so the range is the same block of lines the model read.
+	const ws = await workspace("A\nB\nC\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await writeFile(ws.file, "zero\nA\nB\nC\n", "utf-8");
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), to: anchorOf(rows[2]), text: "X" }] });
+		assert.equal(await ws.text(), "zero\nX\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a range over lines that were never served writes nothing", async () => {
+	// Two windows of one file: 1–3 and 12. Lines 4–11 are in the snapshot (the
+	// read built the whole file) but were never printed, so a range 1..12 would
+	// replace eight lines the model never saw. Content equality cannot catch that
+	// — nothing changed on disk — so the range has to check the tags themselves.
+	const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
+	const ws = await workspace(`${lines.join("\n")}\n`);
+	try {
+		const head = rowsOf(await ws.read({ path: "a.ts", offset: 1, limit: 3 }));
+		const tail = rowsOf(await ws.read({ path: "a.ts", offset: 12, limit: 1 }));
+		assert.equal(head.length, 3);
+		assert.equal(tail.length, 1);
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: anchorOf(head[0]), to: anchorOf(tail[0]), text: "X" }] }),
+			(error) => error.code === "E_STALE" && /never served/.test(error.message) && /line 4/.test(error.message),
+		);
+		assert.equal(await ws.text(), `${lines.join("\n")}\n`, "the refusal wrote nothing");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("an insertion beside a range only needs its two ends served", async () => {
+	// `at` inserts instead of replacing, so the range is a landmark: the gap
+	// between two served ends is not rewritten and must not be refused for it.
+	const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
+	const ws = await workspace(`${lines.join("\n")}\n`);
+	try {
+		const head = rowsOf(await ws.read({ path: "a.ts", offset: 1, limit: 3 }));
+		const tail = rowsOf(await ws.read({ path: "a.ts", offset: 12, limit: 1 }));
+		await ws.edit({
+			path: "a.ts",
+			edits: [{ from: anchorOf(head[0]), to: anchorOf(tail[0]), at: "after", text: "NEW" }],
+		});
+		assert.equal(await ws.text(), `${lines.join("\n")}\nNEW\n`);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a tag served for one file is refused on another file with the same text", async () => {
+	// Tags are scoped to the file that issued them: the same text in two files
+	// must not yield the same tag, or a tag remembered from `a.ts` would silently
+	// edit a line in `b.ts` and `E_FOREIGN` could never catch it.
+	const ws = await workspace("same\n");
+	try {
+		await writeFile(join(ws.dir, "b.ts"), "same\n", "utf-8");
+		const aTag = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
+		const bTag = anchorOf(rowsOf(await ws.read({ path: "b.ts" }))[0]);
+		assert.notEqual(aTag, bTag, "two files must not issue the same tag for one line");
+		await assert.rejects(
+			() => ws.edit({ path: "b.ts", edits: [{ from: aTag, text: "X" }] }),
+			(error) => error.code === "E_FOREIGN" && /a\.ts/.test(error.message),
+		);
+		assert.equal(await readFile(join(ws.dir, "b.ts"), "utf-8"), "same\n", "and b.ts was not touched");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("an edit that empties a file retires the tags of its lines", async () => {
+	// The file now has no lines, so no served tag names anything. Keeping them
+	// alive would let a later rebuild pin one onto a new line with the same text.
+	const ws = await workspace("only\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const tag = anchorOf(rows[0]);
+		await ws.edit({ path: "a.ts", edits: [{ from: tag, text: "" }] });
+		const snapshot = ws.snapshots.get(await realpath(ws.file));
+		assert.equal(snapshot.lines.length, 0);
+		assert.equal(snapshot.tags.size, 0);
+		assert.equal(snapshot.dead.has(tag), true);
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: tag, text: "again" }] }),
+			(error) => error.code === "E_STALE",
+		);
 	} finally {
 		await ws.cleanup();
 	}
@@ -794,6 +944,10 @@ test("an empty file becomes one line whichever side the insertion names", async 
 	// the word `at`. A file with no lines has no line to sit beside, so both sides
 	// of its only row mean "this is the first line" — and, since the file ended
 	// without a newline, the line it gets ends without one too.
+	//
+	// Tags are per-file since 0.4.0, so three runs in three temp directories
+	// cannot print the same tag; the receipt is compared with the tags masked.
+	const masked = (text) => text.replace(/^([ +-] )[0-9a-hjkmnp-tv-z]{3}\u2502/gm, "$1aaa\u2502");
 	const receipts = [];
 	for (const at of ["after", "before", undefined]) {
 		const ws = await workspace("");
@@ -808,7 +962,7 @@ test("an empty file becomes one line whichever side the insertion names", async 
 			assert.ok(added, `at:${at} receipt has the row it wrote`);
 			await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(added), text: "second" }] });
 			assert.equal(await ws.text(), "second", `at:${at} printed anchor is usable`);
-			receipts.push({ at, text: plain(result) });
+			receipts.push({ at, text: masked(plain(result)) });
 		} finally {
 			await ws.cleanup();
 		}

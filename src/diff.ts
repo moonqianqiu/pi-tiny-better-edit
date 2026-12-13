@@ -21,9 +21,11 @@ export interface DiffRender {
 /**
  * `afterRows` is built by the caller and used here as-is: the rows this diff
  * prints are the rows the edit stores, so they must be one build, not two.
- * `beforeRows` is optional for the same reason: when the edit's snapshot still
- * matches `before`, its tags are the ones the model is holding, and a fresh
- * build can pin a colliding line differently.
+ * `beforeRows` is built by the caller too, with the session's tags reserved, so
+ * a `-` row shows the tag the model holds and a fresh build cannot print a tag
+ * that is still live for another line. A caller that passes nothing (or a short
+ * array) gets a build scoped to `scope`: the same file's tags, not another
+ * file's, or the `-` row would print an anchor no snapshot ever authorized.
  */
 export function renderDiff(
 	before: Line[],
@@ -31,6 +33,7 @@ export function renderDiff(
 	afterRows: AnchorRow[],
 	context = 1,
 	beforeRows?: readonly AnchorRow[],
+	scope = "",
 ): DiffRender {
 	let prefix = 0;
 	while (prefix < before.length && prefix < after.length && before[prefix].text === after[prefix].text) prefix++;
@@ -52,7 +55,7 @@ export function renderDiff(
 	// carries fewer rows than lines (a file that outgrew the anchor space) must
 	// fall back to a build, which refuses cleanly if the file is still too large.
 	const servedBefore =
-		beforeRows && beforeRows.length === before.length ? beforeRows : buildAnchorRows(before);
+		beforeRows && beforeRows.length === before.length ? beforeRows : buildAnchorRows(before, [], [], scope);
 	const lines: string[] = [];
 	const visible: number[] = [];
 

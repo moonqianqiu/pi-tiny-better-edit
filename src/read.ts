@@ -141,7 +141,15 @@ async function readFileAsRows(
 			rows = snapshots.rowsFor(abs, lines);
 		} catch (error) {
 			const plainNumeric = !anchors && typeof offset !== "string";
-			if (!plainNumeric || !(error instanceof ToolError) || error.code !== "E_TOO_LARGE") throw error;
+			if (!(error instanceof ToolError) || error.code !== "E_TOO_LARGE") throw error;
+			if (!plainNumeric) {
+				// `read` has an escape hatch `edit` does not: the same page without
+				// anchors. Saying "use another tool" would send the model away from
+				// the one call that still works.
+				throw new ToolError("E_TOO_LARGE", error.message.split("\n")[0].replace(/^E_TOO_LARGE: /, ""), {
+					next: "Read it with `anchors: false` and a line-number offset to see the page; editing by anchor needs a file this tool can anchor.",
+				});
+			}
 			// Do not `put` rows: [] below. That would revoke every tag the model
 			// already holds for this file, including tags for lines that are still
 			// present. The page is still readable; the next anchored read can try
@@ -264,6 +272,9 @@ async function readFileAsRows(
 			// A plain read serves nothing: printed rows without a tag are not addresses,
 			// and authorization has to follow what the model can actually name.
 			served: anchors ? Array.from({ length: shown }, (_, i) => start + i) : [],
+			// No rows here means the file is past the anchor space, not empty: the
+			// tags the model already holds still name their lines.
+			keepPreviousTags: rows.length === 0,
 		});
 	}
 

@@ -23,12 +23,14 @@ interface Placement {
 	end: number;
 	newLines: string[];
 	label: string;
+	/** Which side of the anchor an insertion sits on; new lines copy its terminator. */
+	at?: "before" | "after";
 }
 
 function toPlacement(range: EditRange, index: number): Placement {
 	const label = `edit ${index + 1}`;
-	if (range.at === "before") return { start: range.start, end: range.start, newLines: range.newLines, label };
-	if (range.at === "after") return { start: range.end + 1, end: range.end + 1, newLines: range.newLines, label };
+	if (range.at === "before") return { start: range.start, end: range.start, newLines: range.newLines, label, at: "before" };
+	if (range.at === "after") return { start: range.end + 1, end: range.end + 1, newLines: range.newLines, label, at: "after" };
 	return { start: range.start, end: range.end + 1, newLines: range.newLines, label };
 }
 
@@ -77,7 +79,11 @@ export function applyEdits(lines: Line[], ranges: EditRange[]): Line[] {
 function replaceRange(document: Line[], placement: Placement): void {
 	const { start, end, newLines } = placement;
 	const replacing = end > start;
-	const baseEol: Eol = replacing ? document[start]?.eol || eolAt(document, start) : eolAt(document, start);
+	// New lines inherit the terminator of the line they are attached to: the first
+	// replaced line, or the anchor line of an insertion (`before` sits at `start`,
+	// `after` just past it).
+	const anchorIndex = placement.at === "after" ? start - 1 : start;
+	const baseEol: Eol = document[anchorIndex]?.eol || eolAt(document, start);
 	// Read the tail state before any mutation below.
 	const previousTail: Eol | undefined = replacing ? document[end - 1]?.eol : document[start - 1]?.eol;
 
@@ -88,6 +94,19 @@ function replaceRange(document: Line[], placement: Placement): void {
 
 	if (newLines.length === 0) {
 		document.splice(start, end - start);
+		return;
+	}
+
+	if (replacing && newLines.length === end - start) {
+		// A 1:1 replacement rewrites the text of each slot, not the file's
+		// line-ending style: every new line takes the terminator of the line it
+		// replaces. Using one terminator for the whole span would silently turn
+		// an LF line into CRLF in a mixed file, which no edit asked for.
+		document.splice(
+			start,
+			end - start,
+			...newLines.map((text, i) => ({ text, eol: document[start + i].eol })),
+		);
 		return;
 	}
 

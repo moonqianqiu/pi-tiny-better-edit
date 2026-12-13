@@ -174,6 +174,23 @@ test("malformed edit items are refused as E_BAD_SHAPE, not E_IO", async () => {
 	}
 });
 
+test("edits sent as text that is not JSON says so, not 'no edits'", async () => {
+	// `prepareEditArguments` accepts a JSON string because some clients send one.
+	// Text that is not JSON is a different mistake from sending nothing, and the
+	// message has to name the one that happened.
+	const ws = await workspace("a\n");
+	try {
+		await ws.read({ path: "a.ts" });
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: "please change line one" }),
+			(error) => error.code === "E_BAD_SHAPE" && /is a string that is not a JSON array or object/.test(error.message),
+		);
+		assert.equal(await ws.text(), "a\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("help renders the manual for both tools", async () => {
 	const ws = await workspace("a\n");
 	try {

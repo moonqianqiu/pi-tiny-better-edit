@@ -49,6 +49,12 @@ export class SnapshotStore {
 		rows?: AnchorRow[];
 		/** Line indexes the model has just been shown; those rows become anchorable. */
 		served: readonly number[];
+		/**
+		 * Set only when the caller deliberately built no rows for lines it did read
+		 * (a plain read past the anchor space). Any other empty `rows` is a file with
+		 * no lines, and its previous tags are gone like the lines they named.
+		 */
+		keepPreviousTags?: boolean;
 	}): FileSnapshot {
 		const rows = input.rows ?? this.rowsFor(input.abs, input.lines);
 		const byTag = new Map<string, AnchorRow>();
@@ -66,7 +72,7 @@ export class SnapshotStore {
 			for (const [tag, oldRow] of previous.tags) {
 				const current = byTag.get(tag);
 				if (current && !dead.has(tag)) tags.set(tag, current);
-				else if (!current && rows.length === 0 && !dead.has(tag)) {
+				else if (!current && input.keepPreviousTags && !dead.has(tag)) {
 					// A plain read past the anchor space deliberately builds no rows.
 					// It cannot prove any old tag dead, and revoking anchors it never
 					// replaced would make merely looking at a grown file destructive.
@@ -109,7 +115,7 @@ export class SnapshotStore {
 	 */
 	rowsFor(abs: string, lines: Line[]): AnchorRow[] {
 		const previous = this.files.get(abs);
-		if (!previous) return buildAnchorRows(lines);
+		if (!previous) return buildAnchorRows(lines, [], [], abs);
 		// Reserve the previous generation's rows, every tag still authorized for
 		// this file, and the tags already declared dead. A deleted line no longer
 		// has a row, but the model may still hold its tag; reissuing it to new
@@ -117,10 +123,16 @@ export class SnapshotStore {
 		// space this means additions, replacements, and a deletion that retires a
 		// duplicate group may fail; a unique-line deletion remains available until
 		// the snapshot is rebuilt (and dead tags stay dead for the session).
+		//
+		// `abs` is also the tag scope: a tag this file issued can never name a line
+		// in another file, so `E_FOREIGN` catches a tag used on the wrong path even
+		// when both files hold the same text. Every build for this file has to pass
+		// the same scope, which is why it lives here and not at the call sites.
 		return buildAnchorRows(
 			lines,
 			[...previous.rows, ...previous.tags.values()],
 			previous.dead.keys(),
+			abs,
 		);
 	}
 

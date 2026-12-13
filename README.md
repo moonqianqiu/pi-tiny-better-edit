@@ -48,6 +48,7 @@ d2x│export function total(items) {
 ```
 
 - The 3 characters before `│` are the anchor. No line numbers: an anchor is the address, so nothing rots when lines shift.
+- Anchors are scoped to one session and one file: the same text in two files gets different anchors, so one file's anchor is refused on another (`E_FOREIGN`) instead of landing on a line that merely has the same text.
 - `offset`: a JSON number is a 1-based line; a string is always a 3-character anchor. A full row works too — a leading `+ ` diff marker is ignored; the text before `│` must be exactly 3 characters.
 - 2000 lines / 50 KB cap with a continuation hint; a single oversized line keeps its anchor and is replaced as a placeholder.
 - Images come back as attachments, fitted to the model's own limits (an oversized one is resized and the row says by how much; a model that cannot see images still gets the file). Binary, directories, and UTF-16/32 are refused.
@@ -66,7 +67,9 @@ edited src/cart.ts (-1 +1)
 ```
 
 - `from`/`to` are inclusive anchors; `to` defaults to `from`.
-- `text` is content joined by `\n`; empty `text` deletes. `at: "before" | "after"` inserts instead of replacing.
+- A range is checked as a whole: if a line between `from` and `to` was inserted, removed, or rewritten since the read, the edit is refused with `E_STALE` and that window — replacing lines you never read is not silent.
+- A range also has to be served end to end. Reading 1–100 and then 201–300 leaves 101–200 in the snapshot but never in context; a range over that gap is refused the same way, with the window to read first. An `at` insertion is exempt: it replaces nothing, so only the anchor it names has to be served.
+- `text` is content joined by `\n`; empty `text` deletes. `at: "before" | "after"` inserts instead of replacing, with the new lines taking the anchor line's ending.
 - All edits in one call are resolved against the state you read, then applied bottom-up or not at all. Overlaps are refused before anything is written.
 - The diff carries fresh anchors, so a chained edit needs no second read.
 - `undo: true` reverts this session's last edit of that file, refused if the file changed since. Undo records are session-local and bounded (64 files / 64MB); older files can lose their undo, while the edit that just succeeded is always kept.
@@ -76,7 +79,8 @@ edited src/cart.ts (-1 +1)
 | what happened | what you get back |
 |---|---|
 | line moved, content unchanged | applied silently |
-| line changed on disk | `E_STALE` + current rows around it |
+| line changed on disk, or inside the edited range | `E_STALE` + current rows around it |
+| part of the range was never served | `E_STALE` + the window to read first |
 | anchor never served | `E_UNKNOWN` |
 | anchor from another file | `E_FOREIGN` |
 | identical lines now ambiguous | `E_AMBIG` + candidates |
@@ -89,7 +93,7 @@ edited src/cart.ts (-1 +1)
 
 ## Bytes
 
-- Line endings are per line and copied from the file: CRLF stays CRLF, LF stays LF, mixed stays mixed. The tool does not add or remove a final newline on its own; inserting after the last line preserves whether that line was terminated, and deleting the last line removes that line and its terminator, so the new last line's ending decides the file's final byte.
+- Line endings are per line and copied from the file: CRLF stays CRLF, LF stays LF, mixed stays mixed. A 1:1 replacement gives each line back its own ending, and an inserted line copies the ending of the line it sits beside. The tool does not add or remove a final newline on its own; inserting after the last line preserves whether that line was terminated, and deleting the last line removes that line and its terminator, so the new last line's ending decides the file's final byte.
 - BOM is stripped for display and preserved on write.
 - GBK files that survive a byte-for-byte round trip are read as Chinese and written back as GBK; the read header says `· GBK, no emoji`. A GBK file that does not round-trip (for example the alternate byte pair for U+3000) or a UTF-8 BOM over a GBK body is still shown, but the header says `not UTF-8` or `BOM · not UTF-8` and edit refuses with the reason. A character GBK has no bytes for is refused and named, never re-encoded — the file's encoding is a fact about the file, not a parameter. UTF-16/32 is refused outright; bytes that are neither UTF-8 nor GBK are shown with `not UTF-8` but cannot be edited.
 - Writes go through a temp file, `fsync`, and `rename`, inside the host's per-file mutation queue.

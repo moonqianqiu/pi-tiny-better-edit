@@ -32,7 +32,7 @@ import { renderHelp } from "./help.ts";
 import { indentDrift, renderDrift } from "./indent.ts";
 import { withFileLock } from "./lock.ts";
 import { COPIED_ROW_PATTERN } from "./protocol.ts";
-import { resolveAnchor } from "./resolve.ts";
+import { resolveRange } from "./resolve.ts";
 import type { SnapshotStore } from "./snapshot.ts";
 import type { UndoStore } from "./undo.ts";
 
@@ -236,6 +236,14 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 						const current = withVirtualEmptyLine(before);
 
 						const items: EditItem[] = Array.isArray(params.edits) ? params.edits : [];
+						if (typeof params.edits === "string") {
+							// `prepareEditArguments` already tried to parse it, so this is text
+							// that is not a JSON array or object. Say that, instead of "no
+							// edits were given", which points at the wrong mistake.
+							throw new ToolError("E_BAD_SHAPE", "`edits` is a string that is not a JSON array or object.", {
+								next: 'Pass edits: [{"from": anchor, "text": "..."}].',
+							});
+						}
 						if (items.length === 0) {
 							throw new ToolError("E_BAD_SHAPE", "no `edits` were given.", {
 								next: `Pass edits: [{"from": anchor, "text": "..."}] using anchors from ${display}'s rows.`,
@@ -256,11 +264,10 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 						const ranges: EditRange[] = [];
 						let omittedDeletes = 0;
 						for (const item of items) {
-							const from = resolveAnchor(snapshot, current, item.from, snapshots);
-							const toTag = item.to ?? item.from;
-							const to = toTag === item.from ? from : resolveAnchor(snapshot, current, toTag, snapshots);
-							const start = Math.min(from, to);
-							const end = Math.max(from, to);
+							// `at` inserts beside the range instead of rewriting it, so only a
+							// replacement needs every line of the span served.
+							const replacesRange = item.at === undefined;
+							const { start, end } = resolveRange(snapshot, current, item.from, item.to, snapshots, replacesRange);
 							// `text` absent is the one way this tool shortens a file without
 							// the model having asked for it in words, so count it here, in the
 							// coordinates the edit itself chose. An explicit `text: ""` says
@@ -297,9 +304,19 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 						// Render before writing: a write must never succeed and then fail to
 						// render. The rows it prints are the rows the snapshot stores, so
 						// the anchors in this reply are the ones `put` authorizes.
-						const beforeRows = sameTextLines(snapshot.lines, before) ? snapshot.rows : undefined;
+						//
+						// When the file changed outside the target, the snapshot's rows are
+						// for different lines; rebuild `before` with the snapshot's tags
+						// reserved, so a `-` row shows the tag the model actually holds and a
+						// fresh build can never print a tag that is live for another line.
+						// `current` is what renderDiff prints (it carries the empty-file
+						// placeholder row); building from the raw `before` would leave the
+						// diff to rebuild that row without the session's reservations.
+						const beforeRows = sameTextLines(snapshot.lines, current)
+							? snapshot.rows
+							: snapshots.rowsFor(abs, current);
 						const afterRows = snapshots.rowsFor(abs, after);
-						const diff = renderDiff(current, after, afterRows, 1, beforeRows);
+						const diff = renderDiff(current, after, afterRows, 1, beforeRows, abs);
 						const drift = renderDrift(indentDrift(current, ranges));
 
 						// Encoding is decided before the write attempt: a character the
@@ -476,10 +493,11 @@ async function undoLast(
 		display,
 		lines,
 		rows,
-		// Undo restores bytes; it does not show anything. Anchors served before the
-		// edit stay valid (they were served, and their content is back), but rows
-		// the model never saw must not become editable just because they went
-		// through a restore.
+		// Undo restores bytes; it does not show anything. A tag that was retired
+		// when the edit changed its line stays dead even though its content is back:
+		// the model has not been served that line again, so editing it needs a read
+		// (a few rows). Rows the model never saw must not become editable just
+		// because they went through a restore.
 		served: [],
 	});
 	return {

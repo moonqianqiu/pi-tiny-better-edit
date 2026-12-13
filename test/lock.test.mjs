@@ -110,7 +110,9 @@ test("two processes counting through the lock lose no update", async () => {
 	const { dir, file } = await workspace();
 	// The child lives in the repo so it can resolve `jiti`; the counter file is
 	// still a temp path. Read, hold, write is the shape that loses an update
-	// without a lock.
+	// without a lock. The timeout is raised because three children cold-starting
+	// jiti on a loaded machine can starve an event loop past the 3s default; the
+	// property under test is the final count, not how fast the lock is taken.
 	const child = join(import.meta.dirname, `.lock-child-${process.pid}.mjs`);
 	await writeFile(
 		child,
@@ -120,11 +122,15 @@ const { withFileLock } = await jiti.import(${JSON.stringify(lockUrl)});
 const { readFile, writeFile } = await import("node:fs/promises");
 const [file, rounds] = process.argv.slice(2);
 for (let i = 0; i < Number(rounds); i++) {
-	await withFileLock(file, async () => {
-		const value = Number(await readFile(file, "utf-8"));
-		await new Promise((done) => setTimeout(done, 5));
-		await writeFile(file, String(value + 1), "utf-8");
-	});
+	await withFileLock(
+		file,
+		async () => {
+			const value = Number(await readFile(file, "utf-8"));
+			await new Promise((done) => setTimeout(done, 5));
+			await writeFile(file, String(value + 1), "utf-8");
+		},
+		{ timeoutMs: 15_000 },
+	);
 }
 `,
 	);

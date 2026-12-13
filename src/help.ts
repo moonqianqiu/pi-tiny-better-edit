@@ -28,8 +28,10 @@ Returns \`<path> · <n> lines\` then one row per line:
     edit({ path, edits: [{ from, to?, text?, at? }], undo?, help? })
 
 - \`from\`/\`to\` are inclusive anchors. \`to\` defaults to \`from\` (one line).
+- A range is one object: if a line *between* \`from\` and \`to\` was inserted, deleted or rewritten since you read it, the whole edit is refused (\`E_STALE\`) with that window. Both endpoints still matching is not enough.
+- A range must also be served end to end: reading 1–100 and then 201–300 does not make 101–200 editable. A range over that gap is refused with the window to read first. An \`at\` insertion only needs the two ends: nothing of the range is rewritten.
 - \`text\` is file content, lines joined by \`\\n\`. Empty (or omitted) \`text\` deletes the range; an omitted one is called out in the result so you can \`undo\` it.
-- \`at: "before" | "after"\` inserts next to the range instead of replacing it.
+- \`at: "before" | "after"\` inserts next to the range instead of replacing it; the new lines copy the anchor line's ending.
 - Every edit is resolved against the state you read. All of them apply, or none.
 - Overlapping ranges are refused before anything is written.
 - A cross-process lock covers read through write; a second writer waits up to 3s, then \`E_IO\`.
@@ -42,13 +44,13 @@ Returns \`<path> · <n> lines\` then one row per line:
 
 ## Anchors
 
-    anchor = 3 lowercase base32 chars = H(salt, occurrence index, line content)
+    anchor = 3 lowercase base32 chars = H(file, salt, occurrence index, line content)
 
 - Lowercase \`0-9 a-z\` minus \`i l o u\`; case is ignored on input.
 - Identical lines get different anchors, so every \`}\` is addressable.
 - An unchanged line keeps its anchor when unrelated lines move; the edit rebases silently. If a duplicate group changes size, the whole group retires rather than letting an old tag slide onto another copy; if its size stays but a member was replaced, the group must still match row-for-row or it retires.
 - A changed line fails closed: the error carries the current row and a fresh anchor.
-- Anchors are scoped to one session and one file. A restart means reading again.
+- Anchors are scoped to one session and one file: the same line in two files gets different anchors, so one file's anchor is refused on another (\`E_FOREIGN\`). A restart means reading again.
 
 ## Outcomes
 
@@ -56,7 +58,7 @@ Returns \`<path> · <n> lines\` then one row per line:
 | --- | --- |
 | applied | diff with fresh anchors, no re-read needed |
 | line moved, content unchanged | applied, no message |
-| line changed on disk | \`E_STALE\` + current rows |
+| line changed on disk, inside the edited range, or in a part of the range you were never served | \`E_STALE\` + current rows |
 | anchor never served | \`E_UNKNOWN\` |
 | anchor belongs to another file | \`E_FOREIGN\` |
 | identical lines now ambiguous | \`E_AMBIG\` + candidates |
@@ -71,6 +73,7 @@ Returns \`<path> · <n> lines\` then one row per line:
 ## Bytes
 
 - Line endings are per line and copied from the file: CRLF stays CRLF, LF stays LF, mixed stays mixed.
+  A 1:1 replacement gives every line back its own ending; an inserted line copies the ending of the line it sits beside.
   Inserting after the last line preserves whether it was terminated; deleting the last line removes that line and its terminator.
 - BOM is stripped for display and preserved on write.
 - GBK files that survive a byte-for-byte round trip are read as Chinese and written back as GBK; the read header says \`· GBK, no emoji\`.

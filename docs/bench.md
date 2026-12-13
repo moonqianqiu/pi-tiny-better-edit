@@ -90,6 +90,8 @@ pi 1.8.0 with `read`/`edit` as the only tools, five runs per cell, counting ever
 | **target line changed after the read** | 18,265 (6 calls, 3/5 correct) | **9,381** (3 calls, 5/5) | **−8,884** |
 | total | 41,614 | **32,275** | **−9,339 (−22%)** |
 
+Re-measured 2026-12-13 just before 0.4.0, three runs per cell on pi 1.9.0 with the `.testkey` model: **40,942 → 33,837** (−7,104), 14/15 vs 15/15 correct. Fewer runs than the table above, so it confirms the shape rather than replacing the numbers: the four ordinary cells come out 1,067 dearer together (+5%), and the last row alone saves 6,894.
+
 The shape is the whole trade. A single small edit costs a few hundred tokens more, because every row of the read stays in context and is re-sent on each turn. Changes that need more than one call, or that happen after the file moved, cost a thousand to nine thousand less.
 
 ### The last row

@@ -31,6 +31,20 @@ test("an anchor survives unrelated lines moving", () => {
 	assert.equal(before[1].tag, after[2].tag);
 });
 
+test("a tag belongs to one file: the same line issues different tags in two files", () => {
+	// The scope is the snapshot key. Without it, two files holding the same text
+	// issue the same tag, and a tag remembered from one edits the other silently.
+	const one = buildAnchorRows([line("}")], [], [], "/tmp/a.ts")[0].tag;
+	const two = buildAnchorRows([line("}")], [], [], "/tmp/b.ts")[0].tag;
+	assert.notEqual(one, two, "two files, two tags");
+	assert.equal(buildAnchorRows([line("}")], [], [], "/tmp/a.ts")[0].tag, one, "the same file keeps issuing the same tag");
+	assert.equal(
+		buildAnchorRows([line("}")])[0].tag,
+		buildAnchorRows([line("}")])[0].tag,
+		"no scope still means content only, so the unit tests' pinned tags hold",
+	);
+});
+
 test("rows render as tag│content", () => {
 	const rows = buildAnchorRows([line("const a = 1;")]);
 	assert.equal(renderRow(rows[0], "const a = 1;"), `${rows[0].tag}\u2502const a = 1;`);
@@ -57,6 +71,28 @@ test("replace one line keeps the file's CRLF terminators", () => {
 	const doc = [line("a", "\r\n"), line("b", "\r\n"), line("c", "\r\n")];
 	const out = applyEdits(doc, [{ start: 1, end: 1, newLines: ["B"] }]);
 	assert.equal(joinLines(out), "a\r\nB\r\nc\r\n");
+});
+
+test("a 1:1 replacement keeps each slot's own terminator", () => {
+	// The model replaced the text of two lines, not the file's line-ending
+	// style. A mixed file must stay mixed, including an unterminated last line.
+	const doc = splitLines("one\r\ntwo\nthree\r\nfour");
+	const out = applyEdits(doc, [{ start: 0, end: 3, newLines: ["ONE", "TWO", "THREE", "FOUR"] }]);
+	assert.equal(joinLines(out), "ONE\r\nTWO\nTHREE\r\nFOUR");
+});
+
+test("an insertion copies the anchor line's terminator, not the next one's", () => {
+	// In a mixed file, a line inserted after a CRLF line belongs to that line's
+	// style even when the following line happens to be LF.
+	assert.equal(
+		joinLines(applyEdits(splitLines("a\r\nb\nc\n"), [{ start: 0, end: 0, newLines: ["x"], at: "after" }])),
+		"a\r\nx\r\nb\nc\n",
+	);
+	// ...and the same rule mirrored: inserted before a CRLF line, it is CRLF.
+	assert.equal(
+		joinLines(applyEdits(splitLines("a\nb\r\nc\n"), [{ start: 1, end: 1, newLines: ["y"], at: "before" }])),
+		"a\ny\r\nb\r\nc\n",
+	);
 });
 
 test("delete removes the lines and their terminators", () => {

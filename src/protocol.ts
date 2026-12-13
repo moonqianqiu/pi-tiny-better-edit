@@ -79,9 +79,18 @@ export function normalizeRowAnchor(value: string): string {
 	return normalizeAnchor(value.split(SEP)[0].replace(/^\+\s+/, ""));
 }
 
-/** What a tag names: the content, and which copy of it (`k`). */
-function identityOf(k: number, text: string): string {
-	return `${k}\u0000${text}`;
+/**
+ * What a tag names: which file served it, the content, and which copy of that
+ * content (`k`). `scope` keeps two files from issuing the same tag for the same
+ * text, which is what makes `E_FOREIGN` ("this anchor belongs to another file")
+ * reliable instead of true only when the other file never had the text.
+ *
+ * An empty scope is the caller building rows outside a session (the tests); it
+ * keeps the original content-only identity byte for byte, so a pinned tag in a
+ * unit test still names the same line.
+ */
+function identityOf(scope: string, k: number, text: string): string {
+	return scope ? `${scope}\u0000${k}\u0000${text}` : `${k}\u0000${text}`;
 }
 
 /**
@@ -160,11 +169,18 @@ function claimTag(identity: string, taken: Map<string, string>): string {
  * already owns; and `k` can shift even when the physical match succeeded (a
  * group reordered, a copy inserted above), so looking the pin up by the new
  * `(k, content)` would hand the tag to a different physical line.
+ *
+ * `scope` is the file this build belongs to (the snapshot key). It only feeds
+ * the identity hash: tags stay 3 characters, but a tag issued for one file can
+ * no longer name a line in another. Every caller that serves rows in a session
+ * must pass the same scope for the same file, or the model would be handed a tag
+ * the snapshot never authorized.
  */
 export function buildAnchorRows(
 	lines: Line[],
 	previous: readonly AnchorRow[] = [],
 	reserved: Iterable<string> = [],
+	scope = "",
 ): AnchorRow[] {
 	if (lines.length > ANCHOR_SPACE) {
 		throw new ToolError(
@@ -212,7 +228,7 @@ export function buildAnchorRows(
 	const pinnedAt = new Map<number, string>();
 	const tryPin = (row: AnchorRow, index: number): boolean => {
 		if (pinnedAt.has(index) || deadReserved.has(row.tag)) return false;
-		const identity = identityOf(row.k, row.text);
+		const identity = identityOf(scope, row.k, row.text);
 		if (pinnedIdentities.has(identity)) return false;
 		pinnedIdentities.add(identity);
 		pinnedAt.set(index, row.tag);
@@ -301,7 +317,7 @@ export function buildAnchorRows(
 		const text = lines[i].text;
 		const k = seen.get(text) ?? 0;
 		seen.set(text, k + 1);
-		const identity = identityOf(k, text);
+		const identity = identityOf(scope, k, text);
 		const { before, after } = neighboursAt(lines, i);
 		rows[i] = {
 			index: i,
