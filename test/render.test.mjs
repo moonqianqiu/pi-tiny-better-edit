@@ -69,6 +69,17 @@ test("removed, added and context rows use the diff colors, and tags are dim", ()
 	}
 });
 
+test("a receipt without a changed row keeps its summary", () => {
+	const theme = fakeTheme();
+	const receipt = "edited a.ts (-0 +0)\n  0hr│same";
+	const rendered = lines(renderEditResult({ content: text(receipt) }, { expanded: false, isPartial: false }, theme, context()));
+	assert.deepEqual(rendered, ["", "edited a.ts (-0 +0)", "  0hr│same"]);
+	assert.ok(theme.tokens.includes("toolOutput"));
+	for (const token of ["toolDiffRemoved", "toolDiffAdded", "toolDiffContext"]) {
+		assert.equal(theme.tokens.includes(token), false, `${token} must not color a summary-only receipt`);
+	}
+});
+
 test("help and undo keep their only line and use no diff colors", () => {
 	const words = "undone a.ts";
 	const theme = fakeTheme();

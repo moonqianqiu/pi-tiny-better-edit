@@ -87,5 +87,10 @@ export function renderEditResult(
 	if (!SUMMARY.test(lines[0])) return new Text(`\n${theme.fg("toolOutput", text)}`, 0, 0);
 
 	const body = lines.slice(1);
+	// Skip the summary only when there is an actual changed row to carry the
+	// receipt. A future receipt with context only must not lose its one line.
+	if (!body.some((line) => line.startsWith("- ") || line.startsWith("+ "))) {
+		return new Text(`\n${theme.fg("toolOutput", text)}`, 0, 0);
+	}
 	return new Text(`\n${body.map((line) => paintLine(line, theme)).join("\n")}`, 0, 0);
 }
