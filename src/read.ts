@@ -87,10 +87,11 @@ function linesLabel(count: number): string {
 
 /**
  * A quoted 1-based line. The schema accepts a number or an anchor string, and a
- * client that treats `number | string` as "string" turns `2` into `"2"`; a 1- or
- * 2-character string can never be an anchor, so reading it as a line loses
- * nothing. Anything that is not a whole number (`"12x"`, `"2 3"`, an anchor)
- * stays on the anchor path.
+ * client that treats `number | string` as "string" turns `2` into `"2"`. A 1- or
+ * 2-character string can never be an anchor at all; a 3-character one is looked
+ * up as an anchor first, so only "no such anchor" (or one retired in this file,
+ * which the number fallback must not revive) reaches this fallback. Anything
+ * that is not a whole number (`"12x"`, `"2 3"`) stays on the anchor path.
  */
 function quotedLine(offset: string): number | undefined {
 	const trimmed = offset.trim();
@@ -139,9 +140,11 @@ async function readFileAsRows(
 	// A plain read with a line offset needs no rows to print, and a file beyond
 	// the anchor space cannot build them. Anchored reads, and plain reads that
 	// start at an anchor, still need the rows — the first to print tags, the second
-	// to find one. On smaller files the rows are built even when nothing is served:
-	// they are the previous generation the next rebuild pins, and dropping them
-	// would let a colliding line take a tag the model already holds.
+	// to find one. A quoted line number is a line, not an anchor attempt, so it
+	// does not force the build either. On smaller files the rows are built even
+	// when nothing is served: they are the previous generation the next rebuild
+	// pins, and dropping them would let a colliding line take a tag the model
+	// already holds.
 	//
 	// A plain read is the escape hatch, including when the file is small but its
 	// historical tag pool is full and a changed line cannot get a new tag. In
@@ -149,12 +152,17 @@ async function readFileAsRows(
 	// read would take away the only way to inspect the file.
 	let rows: AnchorRow[] = [];
 	let refreshSnapshot = true;
-	const needsRows = anchors || typeof offset === "string" || lines.length <= ANCHOR_SPACE;
+	// A quoted number is a line, not an anchor attempt: on a file past the anchor
+	// space it must not force the row build that only an anchor lookup needs, or
+	// the plain-read escape hatch would stay closed for exactly the clients that
+	// serialise numbers as strings.
+	const quoted = typeof offset === "string" ? quotedLine(offset) : undefined;
+	const needsRows = anchors || (typeof offset === "string" && quoted === undefined) || lines.length <= ANCHOR_SPACE;
 	if (needsRows) {
 		try {
 			rows = snapshots.rowsFor(abs, lines);
 		} catch (error) {
-			const plainNumeric = !anchors && typeof offset !== "string";
+			const plainNumeric = !anchors && (typeof offset !== "string" || quoted !== undefined);
 			if (!(error instanceof ToolError) || error.code !== "E_TOO_LARGE") throw error;
 			if (!plainNumeric) {
 				// `read` has an escape hatch `edit` does not: the same page without
@@ -173,6 +181,10 @@ async function readFileAsRows(
 	}
 
 	let start = 0;
+	// A retired tag must not fall through to the number fallback: `"059"` was an
+	// address whose line changed, and reading it as line 59 would serve a window
+	// the model never asked for. Before 0.4.1 every string got E_UNKNOWN here.
+	const retired = typeof offset === "string" ? snapshots.get(abs)?.dead.has(normalizeRowAnchor(offset)) : false;
 	if (typeof offset === "string") {
 		// A pasted row is "tag│content"; only the tag part is the anchor.
 		const anchor = normalizeRowAnchor(offset);
@@ -188,7 +200,7 @@ async function readFileAsRows(
 				throw new ToolError("E_FOREIGN", `${anchor} belongs to ${foreign.display}, not ${display}.`);
 			}
 			const line = quotedLine(offset);
-			if (line === undefined) {
+			if (line === undefined || retired) {
 				throw new ToolError("E_UNKNOWN", `${anchor} is not an anchor of ${display}.`, {
 					next: "Read the file again (anchors are on by default) and use a 3-character anchor from its rows; pass a JSON number for a line offset.",
 				});

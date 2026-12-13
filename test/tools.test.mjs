@@ -330,6 +330,34 @@ test("a quoted digit tag from another file is E_FOREIGN, not a line number", asy
 	}
 });
 
+test("a retired all-digit tag is not read as a line", async () => {
+	const ws = await workspace("placeholder\n");
+	try {
+		const { text, tag } = digitTagText(await realpath(ws.file));
+		await writeFile(ws.file, `${text}\ntail\n`, "utf-8");
+		await ws.read({ path: "a.ts" });
+		await ws.edit({ path: "a.ts", edits: [{ from: tag, text: "CHANGED" }] });
+		// The tag was an address whose line changed; reading it as line 123 would
+		// serve a window the model never asked for. Every other string still errors.
+		await assert.rejects(() => ws.read({ path: "a.ts", offset: tag }), /E_UNKNOWN/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a quoted offset on a file past the anchor space still reads plain", async () => {
+	const body = Array.from({ length: 40_000 }, (_, i) => `L${i + 1}`);
+	const ws = await workspace(`${body.join("\n")}\n`);
+	try {
+		// anchors: false is the escape hatch for files the anchor space cannot hold;
+		// a quoted number must not close it by forcing a row build.
+		const page = await ws.read({ path: "a.ts", offset: "20000", limit: 1, anchors: false });
+		assert.match(plain(page), /^a\.ts · lines 20000-20000 of 40000 · no anchors\nL20000\n/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("an anchor from another file is E_FOREIGN when used as a read offset", async () => {
 	// Re-reading this file cannot produce that tag, so the retry advice has to be
 	// the same one `edit` gives: use this file's own rows.

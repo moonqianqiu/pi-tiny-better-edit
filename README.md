@@ -49,7 +49,7 @@ d2x│export function total(items) {
 
 - The 3 characters before `│` are the anchor. No line numbers: an anchor is the address, so nothing rots when lines shift.
 - Anchors are scoped to one session and one file: the same text in two files gets different anchors, so one file's anchor is refused on another (`E_FOREIGN`) instead of landing on a line that merely has the same text.
-- `offset`: a JSON number is a 1-based line, and so is a string holding only a number (`"2"`, `"2.0"`, `" 4 "`) — unless that string is an anchor of this file or of another one, which is looked up and wins. Prefer a plain number and leave strings for anchors. Any other string is a 3-character anchor. A full row works too — a leading `+ ` diff marker is ignored; the text before `│` must be exactly 3 characters.
+- `offset`: a JSON number is a 1-based line, and so is a string holding only a number (`"2"`, `"2.0"`, `" 4 "`) — unless that string is a live anchor of this file or an anchor of another one, which is looked up and wins. Prefer a plain number and leave strings for anchors. Any other string is a 3-character anchor. A full row works too — a leading `+ ` diff marker is ignored; the text before `│` must be exactly 3 characters.
 - 2000 lines / 50 KB cap with a continuation hint; a single oversized line keeps its anchor and is replaced as a placeholder.
 - Images come back as attachments, fitted to the model's own limits (an oversized one is resized and the row says by how much; a model that cannot see images still gets the file). Binary, directories, and UTF-16/32 are refused.
 
