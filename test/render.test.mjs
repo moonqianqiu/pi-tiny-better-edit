@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { homedir } from "node:os";
+import { join, sep } from "node:path";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url);
 const { renderEditCall, renderEditResult } = await jiti.import("../src/render.ts");
+const { renderHelp } = await jiti.import("../src/help.ts");
 
 /** Identity colors, plus the tokens each call asked for. */
 function fakeTheme(tokens = []) {
@@ -22,7 +25,8 @@ function fakeTheme(tokens = []) {
 const cwd = process.cwd();
 const context = (overrides = {}) => ({ cwd, argsComplete: true, isError: false, ...overrides });
 const text = (value) => [{ type: "text", text: value }];
-const lines = (component) => component.render(200).map((line) => line.trimEnd());
+const lines = (component) =>
+	component.render(200).map((line) => line.replace(/\x1b\]8;;[^\x07\x1b]*(?:\x07|\x1b\\)/g, "").trimEnd());
 const body = (value) => `edited a.ts (-1 +1)\n${value}`;
 
 test("renderCall draws the native title, never a half-streamed path", () => {
@@ -31,6 +35,12 @@ test("renderCall draws the native title, never a half-streamed path", () => {
 
 	const streaming = lines(renderEditCall({ path: "a" }, fakeTheme(), context({ argsComplete: false })));
 	assert.deepEqual(streaming, ["edit …"]);
+});
+
+test("renderCall shortens the home directory the way the built-in title does", () => {
+	const homeFile = join(homedir(), "AppData", "Local", "x", "test.md");
+	const rendered = lines(renderEditCall({ path: homeFile }, fakeTheme(), context()));
+	assert.deepEqual(rendered, [`edit ~${sep}AppData${sep}Local${sep}x${sep}test.md`]);
 });
 
 test("the result body is the receipt diff, and expanded does not change it", () => {
@@ -63,6 +73,16 @@ test("help and undo keep their only line and use no diff colors", () => {
 		assert.equal(theme.tokens.includes(token), false, `${token} must not color a non-diff result`);
 	}
 	assert.ok(theme.tokens.includes("toolOutput"));
+});
+
+test("the real help manual stays plain, not a diff", () => {
+	const theme = fakeTheme();
+	const rendered = lines(renderEditResult({ content: text(renderHelp()) }, { expanded: false, isPartial: false }, theme, context()));
+	assert.ok(rendered.length > 10, "the manual should keep its body");
+	assert.ok(theme.tokens.includes("toolOutput"), "help must use the plain output color");
+	for (const token of ["toolDiffRemoved", "toolDiffAdded", "toolDiffContext"]) {
+		assert.equal(theme.tokens.includes(token), false, `${token} must not color the help manual`);
+	}
 });
 
 test("errors use the error color only and keep the message", () => {

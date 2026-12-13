@@ -6,7 +6,7 @@
 
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
@@ -23,6 +23,20 @@ export function resolvePath(input: string, cwd: string): string {
 	const normalized = normalizeInputPath(input);
 	const absolute = isAbsolute(normalized) ? normalized : resolve(cwd, normalized);
 	return normalize(absolute);
+}
+
+/**
+ * Like the built-in tools' display path: an absolute path under the home
+ * directory gets `~`, relative paths and paths elsewhere are left as typed.
+ * This is for the TUI title only; the model-visible receipt keeps `displayPath`.
+ */
+export function shortenHomePath(input: string): string {
+	if (!isAbsolute(input)) return input;
+	const home = homedir();
+	const rel = relative(home, input);
+	if (rel === "") return "~";
+	if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return `~${sep}${rel}`;
+	return input;
 }
 
 /**

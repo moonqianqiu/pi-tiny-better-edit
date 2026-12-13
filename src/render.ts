@@ -13,9 +13,10 @@
  * installed. The default shell supplies the background and horizontal padding.
  */
 
+import { pathToFileURL } from "node:url";
 import type { AgentToolResult, Theme, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
-import { Text, type Component } from "@earendil-works/pi-tui";
-import { displayPath, resolvePath } from "./paths.ts";
+import { getCapabilities, hyperlink, Text, type Component } from "@earendil-works/pi-tui";
+import { resolvePath, shortenHomePath } from "./paths.ts";
 import { ANCHOR_LENGTH, SEP } from "./protocol.ts";
 
 type EditArgs = { path?: unknown };
@@ -29,7 +30,6 @@ const ZERO: Component = {
 };
 
 const SUMMARY = /^edited .+ \(-\d+ \+\d+\)$/;
-const CHANGED = /^[-+] /;
 
 function receiptText(result: AgentToolResult<unknown>): string {
 	return result.content
@@ -59,8 +59,13 @@ function paintLine(line: string, theme: Theme): string {
 export function renderEditCall(args: EditArgs, theme: Theme, context: RenderContext): Component {
 	const raw = typeof args?.path === "string" && args.path.length > 0 ? args.path : undefined;
 	// Argument deltas can arrive in fragments; a half path is worse than a dash.
-	const shown = raw && context.argsComplete ? displayPath(resolvePath(raw, context.cwd), context.cwd) : "…";
-	return new Text(`${theme.fg("toolTitle", theme.bold("edit"))} ${theme.fg("accent", shown)}`, 0, 0);
+	const shown = raw && context.argsComplete ? shortenHomePath(raw) : "…";
+	const styled = theme.fg("accent", shown);
+	const linked =
+		raw && context.argsComplete && getCapabilities().hyperlinks
+			? hyperlink(styled, pathToFileURL(resolvePath(raw, context.cwd)).href)
+			: styled;
+	return new Text(`${theme.fg("toolTitle", theme.bold("edit"))} ${linked}`, 0, 0);
 }
 
 export function renderEditResult(
@@ -75,12 +80,11 @@ export function renderEditResult(
 	if (context.isError) return new Text(`\n${theme.fg("error", text)}`, 0, 0);
 
 	const lines = text.split("\n");
-	// A successful edit with a body is the only shape whose summary is duplicated
-	// by the title. undo and help have no diff: dropping their only line would eat
-	// the whole result.
-	const hasDiff = lines.some((line) => CHANGED.test(line));
-	if (!hasDiff) return new Text(`\n${theme.fg("toolOutput", text)}`, 0, 0);
+	// The first line is the only thing that proves this is an edit receipt. A
+	// plain result (help, undo) can contain `- ` lines of its own; scanning the
+	// whole body for a diff marker would paint those as removed rows.
+	if (!SUMMARY.test(lines[0])) return new Text(`\n${theme.fg("toolOutput", text)}`, 0, 0);
 
-	const body = SUMMARY.test(lines[0]) ? lines.slice(1) : lines;
+	const body = lines.slice(1);
 	return new Text(`\n${body.map((line) => paintLine(line, theme)).join("\n")}`, 0, 0);
 }
