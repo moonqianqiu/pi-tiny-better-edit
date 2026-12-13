@@ -2,6 +2,14 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.4.1 — 2026-12-13
+
+**A quoted line number is a line now, and the prompt stops leaving three traps unlabelled.** Reported from a field test: every `offset` sent as a string — `"2"`, `"2.0"`, with or without `limit` — came back `E_UNKNOWN: 2 is not an anchor`, so paginating a file by line was impossible for a client that serialises numbers as strings.
+
+- **A string holding only a number reads a line.** `offset` is `number | string` because a string can be an anchor; pi coerces a single-typed field (`limit: "3"` arrives as `3`) but not a union, so `"2"` stayed a string and took the anchor branch. `read` now looks the string up as an anchor first (so a tag that happens to be all digits, like `"059"`, still names its row), then checks whether it is another file's anchor (`E_FOREIGN` still wins over "line 59"), and only then reads a whole number as a 1-based line. `"12x"`, `"2 3"` and other non-numeric strings keep the anchor error.
+- **The prompt now labels the three most likely misuses.** The `offset` line says `number or quoted digits = line`; the `text` field says content only, no `HASH│` prefix (the tool already refused a copied row, but only after the round was spent); `edit`'s description mentions `undo: true`, which was previously visible only in the schema and help. Resident prompt grows 557 → **586** (read 211, edit 375; built-in 454); the three lines are bounded costs, and each replaces a ~200–300 token failed round.
+- Tests grow 155 → **156** (155 pass / 1 skipped): a quoted line number reads a line while a real anchor still wins, and a quoted all-digit tag from another file is `E_FOREIGN`, not line 123. Docs synced: design §4.2/§6.1–6.3, help, both READMEs, `docs/testing.md`, `docs/risks.md`, `docs/decisions.md`; the measurement is [docs/audit-2026-12-13.md](docs/audit-2026-12-13.md) §E.
+
 ## 0.4.0 — 2026-12-13
 
 **A range is checked as a whole now, and three byte-layer rules match what the docs already promised.** A release sweep over every module (`src/`, `test/`, `docs/`, workflows) plus three throwaway harnesses — anchor identity over 30k random documents and changes, byte round-tripping over 50k random strings, and an exhaustive `applyEdits` matrix over lengths 1–4 × four terminators — found six reachable defects. Each behavioural fix below was written as a regression first and confirmed red against the previous source. This is a minor rather than a patch because two answers widen: a range now also needs every line of its span served (a paginated gap is refused instead of replaced), and a tag is bound to the file that issued it, so the same text in two files is two anchors.
