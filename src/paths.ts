@@ -35,8 +35,8 @@ export function shortenHomePath(input: string): string {
 	const home = homedir();
 	const rel = relative(home, input);
 	if (rel === "") return "~";
-	if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return `~${sep}${rel}`;
-	return input;
+	const insideHome = rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+	return insideHome ? `~${sep}${rel}` : input;
 }
 
 /**
