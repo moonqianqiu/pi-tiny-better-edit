@@ -42,7 +42,7 @@ CI 在 Ubuntu 和 Windows 上各跑一次 e2e，都是对着 `@latest`（用户�
 
 ## 3. token 测量
 
-裁决只有 `scripts/token-audit.mjs`：`tiktoken`（o200k）真分词 + 真跑两边的工具，量常驻定义、read 输出、edit 参数、edit 回执、陈旧恢复五段。chars/4 那套折算已被它证伪（[design.md](./design.md) §6.3），旧脚本随之删除——一个必须声明"别信我"的数字工具，留着只会被谁再引用一次。
+裁决只有 `scripts/token-audit.mjs`：`tiktoken`（o200k）真分词 + 真跑两边的工具，量常驻定义、read 输出、edit 参数、edit 回执、陈旧恢复五段。chars/4 那套折算已被它证伪（[design.md](./design.md) §6.1），旧脚本随之删除——一个必须声明"别信我"的数字工具，留着只会被谁再引用一次。
 
 基准输入是冻结的（`scripts/fixtures/bench.ts`）：一份不再随源码变动的切片。以前它直接读 `src/read.ts`，于是每次改代码，基准也跟着变，数字看起来在漂移。
 
