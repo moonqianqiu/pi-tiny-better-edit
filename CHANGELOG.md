@@ -2,6 +2,14 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.5.4 — 2026-12-14
+
+**The 18 source maps leave the tarball; the build still makes them.** 0.5.3 shipped `dist/` including a self-contained `.map` for every `.js`, which came to 235 kB of the 372 kB `dist/` — 63% of the code payload, 18 of 40 files. Nothing reads them by default: Node consults a map only under `--enable-source-maps`, and pi's `cli.js` sets neither that flag nor `setSourceMapsEnabled`.
+
+- `files` now takes `dist/**/*.js`, so the package is 22 files / 56.5 kB again instead of 40 / 125.8 kB. The maps are still produced locally (`sourceMap` + `inlineSources`), so `node --enable-source-maps` on a checkout still resolves to TypeScript.
+- No runtime change: `dist/index.js` and every module it imports are byte-identical, and the five e2e scenarios were run against the packed tarball (22 files, 0 maps) before publishing.
+- The trade, stated plainly: a user who runs pi with `--enable-source-maps` on an installed copy now gets frames in `dist/*.js` rather than in `.ts`. `docs/development.md` §Release and `docs/design.md` §7 record why.
+
 ## 0.5.3 — 2026-12-14
 
 **The package now ships compiled JavaScript instead of TypeScript sources.** Nothing the model sees changes: same tools, same schema, same receipts, same resident prompt. What changes is what lands in `node_modules`: `dist/` with `index.js` and `src/*.js` (plus a self-contained `.map` each), while the TypeScript `src/` stays in git and leaves the tarball.

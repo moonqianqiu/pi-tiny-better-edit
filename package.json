@@ -1,6 +1,6 @@
 {
   "name": "pi-tiny-better-edit",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "type": "module",
   "description": "Lean hash-anchored read/edit tools for pi: 3-char anchors, fail-closed recovery, 595 tokens of always-on prompt.",
   "license": "MIT",
@@ -25,7 +25,7 @@
     "typescript"
   ],
   "files": [
-    "dist",
+    "dist/**/*.js",
     "README.md",
     "LICENSE"
   ],

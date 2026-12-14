@@ -340,9 +340,11 @@ help.ts        完整手册（仅 help 调用时返回）
 render.ts      TUI 标题与回执着色：沿用原生路径/链接，不承载协议
 ```
 
-`src/` 是唯一源码，发布物是它编译出的 `dist/`（`dist/index.js` + `dist/src/`，带内联源码的 `.map`）；
-`dist/` 不进 git，由 `prepare` 在 `npm ci` / `npm pack` / `npm publish` 时构建，测试与测量脚本都对着
-`dist/` 跑，所以"全绿"指的是要发出去的那份文件。理由与体积代价见 [development.md §Release](./development.md#release)。
+`src/` 是唯一源码，发布物是它编译出的 `dist/`（`dist/index.js` + `dist/src/`）。`dist/` 不进 git，由
+`prepare` 在 `npm ci` / `npm pack` / `npm publish` 时构建，测试与测量脚本都对着 `dist/` 跑，所以"全绿"
+指的是要发出去的那份文件。`.map` 只在本地构建时生成（`sourceMap` + `inlineSources`），不进 npm 包：
+Node 只在 `--enable-source-maps` 下读它，而 pi 的 `cli.js` 并不开这个开关，18 个 map 曾占了
+`dist/` 的 63% 而无人读取。理由与体积代价见 [development.md §Release](./development.md#release)。
 
 `withFileMutationQueue` 不在这里自造：它是 pi 包根的公开导出，直接调用。
 
