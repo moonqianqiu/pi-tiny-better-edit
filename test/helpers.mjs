@@ -8,13 +8,11 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createJiti } from "jiti";
 
-const jiti = createJiti(import.meta.url);
-const { SnapshotStore } = await jiti.import("../src/snapshot.ts");
-const { createReadTool } = await jiti.import("../src/read.ts");
-const { createEditTool } = await jiti.import("../src/edit.ts");
-const { UndoStore } = await jiti.import("../src/undo.ts");
+const { SnapshotStore } = await import("../dist/src/snapshot.js");
+const { createReadTool } = await import("../dist/src/read.js");
+const { createEditTool } = await import("../dist/src/edit.js");
+const { UndoStore } = await import("../dist/src/undo.js");
 
 export async function workspace(initial, prefix = "tiny-edit-", name = "a.ts", model) {
 	const dir = await mkdtemp(join(tmpdir(), prefix));

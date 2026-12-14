@@ -61,6 +61,11 @@ jobs:
       # Node 22 ships npm 10, which cannot do the OIDC exchange.
       - run: npm install -g npm@latest
       - run: npm ci
+      # The tarball now carries `dist/`, so the build has to happen here and the
+      # suite has to pass against the files that will be published. `npm ci` runs
+      # `prepare` (the build); `check` typechecks and runs the 180 cases against
+      # `dist/`, which is exactly what a user installs.
+      - run: npm run check
       # Re-tagging a commit is how a release gets notes fixed or a workflow
       # re-run; that must not turn into "cannot publish over the existing
       # version" and a red X. Already-published is a successful no-op.

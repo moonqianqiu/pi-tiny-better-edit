@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { open, stat } from "node:fs/promises";
 import test from "node:test";
-import { createJiti } from "jiti";
 import { anchorOf, plain, rowsOf, workspace as makeWorkspace } from "./helpers.mjs";
 
 /** Same harness, with a temp dir that says what it is for. */
 const workspace = (bytes) => makeWorkspace(bytes, "tiny-edge-");
 
-const jiti = createJiti(import.meta.url);
-const { prepareEditArguments } = await jiti.import("../src/edit.ts");
+const { prepareEditArguments } = await import("../dist/src/edit.js");
 
 test("a classic-Mac file splits on CR and keeps CR", async () => {
 	const ws = await workspace("a\rb\r");

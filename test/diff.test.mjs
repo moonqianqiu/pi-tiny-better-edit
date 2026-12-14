@@ -3,11 +3,9 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createJiti } from "jiti";
 
-const jiti = createJiti(import.meta.url);
-const { renderDiff } = await jiti.import("../src/diff.ts");
-const { buildAnchorRows } = await jiti.import("../src/protocol.ts");
+const { renderDiff } = await import("../dist/src/diff.js");
+const { buildAnchorRows } = await import("../dist/src/protocol.js");
 
 /** `diff.ts` stops after this many rows; it is not exported, so it is pinned here. */
 const MAX_ROWS = 200;

@@ -14,7 +14,7 @@ import { piCommand } from "./pi-command.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PI = piCommand();
-const EXT = join(ROOT, "index.ts");
+const EXT = join(ROOT, "dist", "index.js");
 // Plays "the file changed between your read and your edit"; see scripts/stale.ts.
 const STALE = join(ROOT, "scripts", "stale.ts");
 

@@ -12,7 +12,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createJiti } from "jiti";
 
 let getEncoding;
 try {
@@ -25,7 +24,6 @@ const enc = getEncoding("o200k_base");
 const count = (text) => enc.encode(String(text)).length;
 
 const ROOT = resolve(import.meta.dirname, "..");
-const jiti = createJiti(import.meta.url, { interopDefault: true });
 const BUILTIN = (file) =>
 	pathToFileURL(resolve(ROOT, "node_modules/@earendil-works/pi-coding-agent/dist/core/tools", file)).href;
 
@@ -39,7 +37,7 @@ const pi = new Proxy(
 	},
 	{ get: (target, prop) => (prop in target ? target[prop] : () => undefined) },
 );
-const ext = await jiti.import(pathToFileURL(join(ROOT, "index.ts")).href);
+const ext = await import(pathToFileURL(join(ROOT, "dist/index.js")).href);
 await (ext.default ?? ext)(pi);
 
 const builtin = {};
@@ -105,10 +103,10 @@ async function fresh(name) {
 const ctx = { cwd: root };
 const call = (tool, params) => tool.execute("id", params, undefined, undefined, ctx);
 
-const { SnapshotStore } = await jiti.import(join(ROOT, "src/snapshot.ts"));
-const { createReadTool } = await jiti.import(join(ROOT, "src/read.ts"));
-const { createEditTool } = await jiti.import(join(ROOT, "src/edit.ts"));
-const { UndoStore } = await jiti.import(join(ROOT, "src/undo.ts"));
+const { SnapshotStore } = await import(pathToFileURL(join(ROOT, "dist/src/snapshot.js")).href);
+const { createReadTool } = await import(pathToFileURL(join(ROOT, "dist/src/read.js")).href);
+const { createEditTool } = await import(pathToFileURL(join(ROOT, "dist/src/edit.js")).href);
+const { UndoStore } = await import(pathToFileURL(join(ROOT, "dist/src/undo.js")).href);
 const store = new SnapshotStore();
 const ourRead = createReadTool(store);
 const ourEdit = createEditTool(store, new UndoStore());

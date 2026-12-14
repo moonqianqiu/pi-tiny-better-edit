@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createJiti } from "jiti";
 
-const jiti = createJiti(import.meta.url);
-const { buildAnchorRows, isAnchor, renderRow, ANCHOR_LENGTH } = await jiti.import("../src/protocol.ts");
-const { SnapshotStore } = await jiti.import("../src/snapshot.ts");
-const { splitLines, joinLines, textToLines } = await jiti.import("../src/bytes.ts");
-const { applyEdits } = await jiti.import("../src/apply.ts");
+const { buildAnchorRows, isAnchor, renderRow, ANCHOR_LENGTH } = await import("../dist/src/protocol.js");
+const { SnapshotStore } = await import("../dist/src/snapshot.js");
+const { splitLines, joinLines, textToLines } = await import("../dist/src/bytes.js");
+const { applyEdits } = await import("../dist/src/apply.js");
 
 const line = (text, eol = "\n") => ({ text, eol });
 

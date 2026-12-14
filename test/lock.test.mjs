@@ -4,12 +4,10 @@ import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createJiti } from "jiti";
 import { removeDir } from "./helpers.mjs";
 
-const jiti = createJiti(import.meta.url);
-const { withFileLock, acquireFileLock, lockPathFor } = await jiti.import("../src/lock.ts");
-const lockUrl = new URL("../src/lock.ts", import.meta.url).href;
+const { withFileLock, acquireFileLock, lockPathFor } = await import("../dist/src/lock.js");
+const lockUrl = new URL("../dist/src/lock.js", import.meta.url).href;
 
 async function workspace() {
 	const dir = await mkdtemp(join(tmpdir(), "tiny-lock-"));
@@ -152,17 +150,15 @@ test("release does not delete a lock whose token changed", async () => {
 
 test("two processes counting through the lock lose no update", async () => {
 	const { dir, file } = await workspace();
-	// The child lives in the repo so it can resolve `jiti`; the counter file is
-	// still a temp path. Read, hold, write is the shape that loses an update
+	// The child lives in the repo so it can import the built module by URL; the
+	// counter file is still a temp path. Read, hold, write is the shape that loses an update
 	// without a lock. The timeout is raised because three children cold-starting
-	// jiti on a loaded machine can starve an event loop past the 3s default; the
+	// node on a loaded machine can starve an event loop past the 3s default; the
 	// property under test is the final count, not how fast the lock is taken.
 	const child = join(import.meta.dirname, `.lock-child-${process.pid}.mjs`);
 	await writeFile(
 		child,
-		`import { createJiti } from "jiti";
-const jiti = createJiti(import.meta.url);
-const { withFileLock } = await jiti.import(${JSON.stringify(lockUrl)});
+		`const { withFileLock } = await import(${JSON.stringify(lockUrl)});
 const { readFile, writeFile } = await import("node:fs/promises");
 const [file, rounds] = process.argv.slice(2);
 for (let i = 0; i < Number(rounds); i++) {
@@ -201,9 +197,7 @@ for (let i = 0; i < Number(rounds); i++) {
 // `pid: -1` proves the malformed branch, not `ESRCH` for a process that existed
 // and died.
 
-const childScript = `import { createJiti } from "jiti";
-const jiti = createJiti(import.meta.url);
-const { acquireFileLock, withFileLock } = await jiti.import(${JSON.stringify(lockUrl)});
+const childScript = `const { acquireFileLock, withFileLock } = await import(${JSON.stringify(lockUrl)});
 const { readFile, writeFile } = await import("node:fs/promises");
 const [mode, file, arg] = process.argv.slice(2);
 if (mode === "hold-then-die") {

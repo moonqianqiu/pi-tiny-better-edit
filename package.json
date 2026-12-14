@@ -1,6 +1,6 @@
 {
   "name": "pi-tiny-better-edit",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "type": "module",
   "description": "Lean hash-anchored read/edit tools for pi: 3-char anchors, fail-closed recovery, 595 tokens of always-on prompt.",
   "license": "MIT",
@@ -25,16 +25,18 @@
     "typescript"
   ],
   "files": [
-    "index.ts",
-    "src",
+    "dist",
     "README.md",
     "LICENSE"
   ],
+  "main": "./dist/index.js",
   "engines": {
     "node": ">=22.19.0"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "npm run build",
     "test": "node --test test/*.test.mjs",
     "check": "npm run typecheck && npm test",
     "audit": "node scripts/token-audit.mjs",
@@ -42,6 +44,7 @@
     "prefixes": "node scripts/prefix-cost.mjs",
     "ab": "node scripts/ab.mjs",
     "e2e": "node scripts/e2e.mjs",
+    "prepare": "npm run build",
     "prepublishOnly": "npm run check"
   },
   "peerDependencies": {
@@ -52,14 +55,13 @@
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "^1.10.0",
     "@types/node": "22.19.19",
-    "jiti": "2.7.0",
     "tiktoken": "^1.0.22",
     "typebox": "1.3.27",
     "typescript": "5.9.3"
   },
   "pi": {
     "extensions": [
-      "./index.ts"
+      "./dist/index.js"
     ]
   }
 }

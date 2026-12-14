@@ -26,10 +26,10 @@ y5r│        return 1;
 pi install npm:pi-tiny-better-edit
 ```
 
-或直接加载本地检出：
+或直接加载本地检出（先构建一次，pi 加载的是 `dist/index.js`）：
 
 ```sh
-pi -e ./index.ts
+npm install && npm run build && pi -e ./dist/index.js
 ```
 
 扩展用原来的名字注册 `read` 和 `edit`，覆盖内置工具。

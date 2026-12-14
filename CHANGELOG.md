@@ -2,6 +2,16 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## 0.5.3 — 2026-12-14
+
+**The package now ships compiled JavaScript instead of TypeScript sources.** Nothing the model sees changes: same tools, same schema, same receipts, same resident prompt. What changes is what lands in `node_modules`: `dist/` with `index.js` and `src/*.js` (plus a self-contained `.map` each), while the TypeScript `src/` stays in git and leaves the tarball.
+
+- **One source of truth, one artifact.** `src/` is the only source; `npm run build` emits `dist/`, which is gitignored. `prepare` builds on `npm ci`, `npm pack`, `npm publish` and `pi install github:...`, so a stale `dist/` cannot be published by forgetting a step — the failure mode this layout is meant to remove.
+- **Tests run what ships.** `pretest` builds, and every test file and measurement script imports `dist/` (`../dist/src/lock.js`, not `../src/lock.ts`). A green suite now says something about the tarball, not just about the sources. `scripts/e2e.mjs` takes `PI_EXT=` so the same five scenarios can be run against an unpacked tarball.
+- **Stack traces still point at TypeScript.** `sourceMap` with `inlineSources` keeps the original source inside each map, so a trace from an installed copy resolves without the package shipping `src/`. Cost: the tarball grows from 59 kB to about 126 kB (40 files instead of 22).
+- **`jiti` is gone from the dev dependencies.** It was only there to import `.ts` from tests and scripts; pi still bundles its own copy for loading extensions, so nothing else changes. `pi -e ./index.ts` in a checkout still works, but it exercises the source; `pi -e ./dist/index.js` exercises the artifact.
+- **Publishing checks the artifact.** `publish.yml` now runs `npm run check` before `npm publish` — it previously relied on the version guard alone, so a red suite could reach the registry if the local `prepublishOnly` was skipped (the CI path never ran it at all).
+
 ## 0.5.2 — 2026-12-14
 
 **A lone UTF-16 surrogate in `text` could reach disk as U+FFFD; a malformed value in the flat edit shape was guessed into a delete or a single-line rewrite; a flag sent as `"false"` was read as truthy and reverted the last edit; one refusal recommended a flag the caller already had; and a tag could publish a version `package.json` did not carry.** A release audit over every module (including the unaudited 0.5.0 renderer) and six throwaway harnesses — byte round-trip, single-range apply against an independent model, anchor identity over 4k modified documents, chained edits, duplicate-row identity, and anchor identity across a plain re-read — found one data-substitution bug, six input-shape holes, one lock that never healed, one wrong hint, one publishing gap, and one end-to-end gate that could pass a crashed run. Source fixes carry a regression test confirmed red against 0.5.0 (ten failing cases with today's test set); the workflow and e2e changes are verified by running them, since there is no unit test that could go red.

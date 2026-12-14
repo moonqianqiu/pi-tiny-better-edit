@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createJiti } from "jiti";
 
-const jiti = createJiti(import.meta.url);
-const { UndoStore } = await jiti.import("../src/undo.ts");
+const { UndoStore } = await import("../dist/src/undo.js");
 
 const record = (bytes) => ({ beforeBytes: Buffer.alloc(bytes), afterDigest: "digest" });
 

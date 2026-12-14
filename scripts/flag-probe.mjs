@@ -17,7 +17,7 @@ import { piCommand } from "./pi-command.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PI = piCommand();
-const EXT = join(ROOT, "index.ts");
+const EXT = join(ROOT, "dist", "index.js");
 const TIMEOUT_MS = 120_000;
 
 const env = Object.fromEntries(

@@ -2,11 +2,21 @@
   "compilerOptions": {
     "target": "ES2023",
     "lib": ["ES2023"],
-    "module": "ESNext",
-    "moduleResolution": "bundler",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    // Imports name the source file (`./errors.ts`); the emit rewrites them to
+    // `./errors.js`, which is what the published package actually contains.
     "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": ".",
+    "outDir": "dist",
+    "declaration": false,
+    // Self-contained maps: `inlineSources` keeps the TypeScript inside the map, so
+    // a stack trace from an installed package still points at real code instead of
+    // at files the tarball does not ship.
+    "sourceMap": true,
+    "inlineSources": true,
     "verbatimModuleSyntax": false,
-    "noEmit": true,
     "strict": true,
     "noUncheckedIndexedAccess": false,
     "skipLibCheck": true,

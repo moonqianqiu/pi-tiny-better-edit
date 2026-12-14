@@ -15,7 +15,8 @@ Guessing tends to produce a third behaviour nobody else has, which is worse than
 ## Scripts
 
 ```sh
-npm run check      # tsc --noEmit + node --test test/*.test.mjs
+npm run build      # tsc → dist/ (gitignored; `prepare` runs it, so most commands get it free)
+npm run check      # tsc --noEmit + a build + node --test test/*.test.mjs (against dist/)
 npm run audit      # token table: real tokenizer, real tool runs, no network
 npm run prefixes   # what a per-row address costs, against the shapes others print
 npm run ab         # real model, both modes, 5 runs per task
@@ -45,7 +46,16 @@ git push --follow-tags     # or push the commit, then the tag
 npm publish --access public
 ```
 
-`prepublishOnly` runs `npm run check` first, and `files` keeps tests, scripts and docs out of the tarball — the package ships `index.ts`, `src/`, `README.md` and `LICENSE`, which is all pi loads.
+`prepublishOnly` runs `npm run check` first, and `files` keeps tests, scripts and docs out of the tarball — the package ships `dist/`, `README.md` and `LICENSE`, which is all pi loads.
+
+**The package ships compiled JavaScript, not TypeScript.** `src/` is the only source and stays in git; `npm run build` emits `dist/` (`dist/index.js` plus `dist/src/`), and that output is gitignored and built by `prepare` — so `npm ci`, `npm pack`, `npm publish` and `pi install github:...` all get a fresh build without anyone remembering to run one. Tests and the measurement scripts import `dist/`, so a green suite means the artefact people install is the artefact that was tested. Source maps are on with `inlineSources`, so a stack trace from an installed copy resolves to real TypeScript without the package needing to ship `src/`; the price is a tarball of about 126 kB instead of 59 kB.
+
+`pi -e ./dist/index.js` loads a local build; `pi -e ./index.ts` still works in this checkout because pi transpiles TypeScript itself, but it exercises the source, not the artefact. To check exactly what users install, unpack the tarball and point the e2e suite at it:
+
+```sh
+npm pack --pack-destination /tmp && tar -xzf /tmp/pi-tiny-better-edit-*.tgz -C /tmp
+PI_EXT=/tmp/package/dist/index.js npm run e2e
+```
 
 `npm login` once (or set `//registry.npmjs.org/:_authToken=...` in `~/.npmrc`), then publish. If your account has two-factor auth on writes, `npm publish` asks for a one-time code, or pass `--otp=123456`.
 

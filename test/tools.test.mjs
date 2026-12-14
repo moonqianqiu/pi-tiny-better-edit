@@ -2,12 +2,10 @@ import assert from "node:assert/strict";
 import { appendFile, lstat, readFile, realpath, symlink, truncate, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { createJiti } from "jiti";
 import { anchorOf, plain, rowsOf, workspace } from "./helpers.mjs";
 
-const jiti = createJiti(import.meta.url);
-const { buildAnchorRows } = await jiti.import("../src/protocol.ts");
-const { MAX_FILE_BYTES } = await jiti.import("../src/bytes.ts");
+const { buildAnchorRows } = await import("../dist/src/protocol.js");
+const { MAX_FILE_BYTES } = await import("../dist/src/bytes.js");
 
 /**
  * Two single-line texts whose first tag collides for this file's scope. Tags are
@@ -945,7 +943,7 @@ test("undo does not authorize rows the model never saw", async () => {
 
 		// The anchor of a row that was never served: the same file, same content,
 		// so the tag is the one a read would produce — but no read showed it.
-		const { buildAnchorRows } = await jiti.import("../src/protocol.ts");
+		const { buildAnchorRows } = await import("../dist/src/protocol.js");
 		const unseen = buildAnchorRows("a\nb\nc\nd\ne\n".split("\n").slice(0, 5).map((text) => ({ text, eol: "\n" })))[4];
 		await assert.rejects(() => ws.edit({ path: "a.ts", edits: [{ from: unseen.tag, text: "E" }] }), /E_UNKNOWN/);
 	} finally {

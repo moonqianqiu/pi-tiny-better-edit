@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createJiti } from "jiti";
 
-const jiti = createJiti(import.meta.url);
-const { SnapshotStore } = await jiti.import("../src/snapshot.ts");
-const { resolveAnchor } = await jiti.import("../src/resolve.ts");
-const { buildAnchorRows } = await jiti.import("../src/protocol.ts");
+const { SnapshotStore } = await import("../dist/src/snapshot.js");
+const { resolveAnchor } = await import("../dist/src/resolve.js");
+const { buildAnchorRows } = await import("../dist/src/protocol.js");
 
 const line = (text, eol = "\n") => ({ text, eol });
 

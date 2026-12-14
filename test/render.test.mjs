@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { homedir } from "node:os";
 import { join, sep } from "node:path";
-import { createJiti } from "jiti";
 
-const jiti = createJiti(import.meta.url);
-const { renderEditCall, renderEditResult } = await jiti.import("../src/render.ts");
-const { renderHelp } = await jiti.import("../src/help.ts");
+const { renderEditCall, renderEditResult } = await import("../dist/src/render.js");
+const { renderHelp } = await import("../dist/src/help.js");
 
 /** Identity colors, plus the tokens each call asked for. */
 function fakeTheme(tokens = []) {

@@ -13,7 +13,6 @@
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createJiti } from "jiti";
 
 let getEncoding;
 try {
@@ -27,8 +26,7 @@ const ROOT = resolve(import.meta.dirname, "..");
 const enc = getEncoding("o200k_base");
 const count = (text) => enc.encode(text).length;
 
-const jiti = createJiti(import.meta.url, { interopDefault: true });
-const { buildAnchorRows, renderRow } = await jiti.import(pathToFileURL(join(ROOT, "src/protocol.ts")).href);
+const { buildAnchorRows, renderRow } = await import(pathToFileURL(join(ROOT, "dist/src/protocol.js")).href);
 
 const source = await readFile(join(ROOT, "scripts/fixtures/bench-74.sh"), "utf-8");
 const lines = source.replace(/\n$/, "").split("\n");

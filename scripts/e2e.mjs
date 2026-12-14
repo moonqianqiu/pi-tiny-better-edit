@@ -8,7 +8,9 @@
 //   node scripts/e2e.mjs
 //
 // Needs a pi CLI. Defaults to the one npm already installed as a dev dependency;
-// set PI_BIN to run a different binary.
+// set PI_BIN to run a different binary. Set PI_EXT to load a different build:
+// unpacking the tarball somewhere and pointing PI_EXT at its dist/index.js runs
+// these same five scenarios against exactly what a user would install.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -17,7 +19,7 @@ import { join, resolve } from "node:path";
 import { piCommand } from "./pi-command.mjs";
 
 const PI = piCommand();
-const EXT = resolve(import.meta.dirname, "..", "index.ts");
+const EXT = process.env.PI_EXT ? resolve(process.env.PI_EXT) : resolve(import.meta.dirname, "..", "dist", "index.js");
 const TIMEOUT_MS = 90_000;
 
 const sse = (payload) => `data: ${JSON.stringify(payload)}\n\n`;

@@ -26,10 +26,10 @@ Six published plugins do this, but each pays for it in prompt: 1 190 to 4 779 to
 pi install npm:pi-tiny-better-edit
 ```
 
-Or load a checkout directly:
+Or load a checkout directly (build once, because the shipped file is `dist/index.js`):
 
 ```sh
-pi -e ./index.ts
+npm install && npm run build && pi -e ./dist/index.js
 ```
 
 The extension registers `read` and `edit` under their usual names, shadowing the built-ins.
