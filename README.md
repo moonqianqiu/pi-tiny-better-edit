@@ -89,6 +89,10 @@ edited src/cart.ts (-1 +1)
 | content identical | `E_NOOP`; three in a row become `E_LOOP` |
 | write failed | `E_IO` + `publication: UNKNOWN` |
 | `text` still carries a `tag│` prefix | `E_BAD_SHAPE` |
+| `text` carries a lone UTF-16 surrogate | `E_BAD_SHAPE` — no encoding has bytes for it, so nothing is written |
+| a line number where an anchor belongs (`from: 2`) | `E_BAD_SHAPE` — anchors are the 3-character tags from the rows |
+| `undo: true` sent together with `edits` | `E_BAD_SHAPE` — nothing is applied; send the undo alone, then the edit |
+| `undo` sent as an unreadable value (`"yes"`, `2`, `{}`) | `E_BAD_SHAPE` — nothing is applied; `true`/`false`/`1`/`0` (also as strings) are the only readings |
 
 `UNKNOWN` means the write may or may not have landed; read before retrying. `help: true` returns the full manual on demand — that is where the long explanations live, so they cost nothing until asked for.
 

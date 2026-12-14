@@ -14,6 +14,7 @@ import {
 	resizeImage,
 } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
+import { asFlag } from "./args.ts";
 import { assertEditableEncoding, assertSizeWithinLimit, decodeBytes, statFile, withVirtualEmptyLine } from "./bytes.ts";
 import { ToolError, renderUnknown } from "./errors.ts";
 import { renderHelp } from "./help.ts";
@@ -86,40 +87,84 @@ function linesLabel(count: number): string {
 }
 
 /**
+ * A number sent as a string — the shape a client that serialises numbers sends:
+ * `"10"`. Only decimal digits with an optional fraction have one reading; the
+ * sign is allowed here because `limit` uses it (that many lines off the end).
+ */
+function quotedCount(value: string): number | undefined {
+	const trimmed = value.trim();
+	if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) return undefined;
+	const count = Number(trimmed);
+	return Number.isFinite(count) ? count : undefined;
+}
+
+/**
  * A quoted 1-based line. The schema accepts a number or an anchor string, and a
  * client that treats `number | string` as "string" turns `2` into `"2"`. A 1- or
  * 2-character string can never be an anchor at all; a 3-character one is looked
  * up as an anchor first, so only "no such anchor" (or one retired in this file,
  * which the number fallback must not revive) reaches this fallback. Anything
- * that is not a whole number (`"12x"`, `"2 3"`) stays on the anchor path.
+ * that is not a whole number (`"12x"`, `"2 3"`) stays on the anchor path, and so
+ * does a leading minus: a sign is a `limit` reading, never a line.
  */
 function quotedLine(offset: string): number | undefined {
-	const trimmed = offset.trim();
-	if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return undefined;
-	const line = Number(trimmed);
-	return Number.isFinite(line) ? line : undefined;
+	if (offset.trim().startsWith("-")) return undefined;
+	return quotedCount(offset);
+}
+
+/**
+ * A cancelled call stops here instead of reading a page nobody asked for. The
+ * built-in read rejects on entry and again after each await; this tool replaces
+ * it, so it has to do the same — with the check after the awaits, never from
+ * inside an abort listener (nothing here holds a file lock, but the same order
+ * keeps both tools honest).
+ */
+function aborted(signal: AbortSignal | undefined): void {
+	if (signal?.aborted) throw new Error("Operation aborted");
+}
+
+/**
+ * `offset` as the client sent it: a line number, a quoted number or a tag, or
+ * something the schema never allowed (`true`, `[2]`, `{}`, NaN). The last kind
+ * is refused here, before any row is built — checked later, a file past the
+ * anchor space would report "too large to anchor" about a request whose actual
+ * mistake was the field, and pay a whole anchor build to say it. `null` counts
+ * as "not sent" (clients use it for an empty field, and 0.5.0 did the same).
+ */
+function assertAddressShape(offset: unknown): void {
+	if (offset === undefined || offset === null) return;
+	if (typeof offset === "string") return;
+	if (typeof offset === "number" && Number.isFinite(offset)) return;
+	throw new ToolError("E_BAD_SHAPE", "`offset` must be a line number or an anchor.", {
+		next: "Pass a JSON number for a line, or a 3-character tag from the rows (a pasted row works too).",
+	});
 }
 
 async function readFileAsRows(
 	rawPath: string,
 	offset: number | string | undefined,
-	limit: number | undefined,
+	limit: number | string | undefined,
 	anchors: boolean,
 	ctx: ReadContext,
 	snapshots: SnapshotStore,
+	signal: AbortSignal | undefined,
 ): Promise<ReadOutcome> {
 	const cwd = ctx.cwd;
 	const given = resolvePath(rawPath, cwd);
 	const display = displayPath(given, cwd);
 	const abs = await realPath(given);
+	aborted(signal);
 
 	const info = await statFile(abs, display).catch((error: NodeJS.ErrnoException) => {
 		if (error.code === "ENOENT") throw new ToolError("E_NOT_FOUND", `${display} does not exist.`);
 		throw error;
 	});
+	aborted(signal);
+	assertAddressShape(offset);
 	assertSizeWithinLimit(info.size, display);
 
 	const mimeType = await detectSupportedImageMimeTypeFromFile(abs).catch(() => undefined);
+	aborted(signal);
 	if (mimeType) {
 		const blocks = await imageBlocks(await readFile(abs), mimeType, display, ctx.model);
 		const unsupported = ctx.model && !ctx.model.input.includes("image") ? ctx.model.id : undefined;
@@ -127,6 +172,7 @@ async function readFileAsRows(
 	}
 
 	const buffer = await readFile(abs);
+	aborted(signal);
 	assertEditableEncoding(buffer, display);
 	if (buffer.includes(0)) {
 		throw new ToolError("E_BAD_SHAPE", `${display} is a binary file.`, {
@@ -167,9 +213,13 @@ async function readFileAsRows(
 			if (!plainNumeric) {
 				// `read` has an escape hatch `edit` does not: the same page without
 				// anchors. Saying "use another tool" would send the model away from
-				// the one call that still works.
+				// the one call that still works. When the flag is already off, the
+				// only thing left to fix is the offset; repeating "anchors: false"
+				// would tell the model to do what it just did.
 				throw new ToolError("E_TOO_LARGE", error.message.split("\n")[0].replace(/^E_TOO_LARGE: /, ""), {
-					next: "Read it with `anchors: false` and a line-number offset to see the page; editing by anchor needs a file this tool can anchor.",
+					next: anchors
+						? "Read it with `anchors: false` and an integer `offset` (a line number) to see the page; editing by anchor needs a file this tool can anchor."
+						: "That offset is not a line number, and this file is too large to anchor. Pass an integer `offset` (a line number) to see the page.",
 				});
 			}
 			// Do not `put` rows: [] below. That would revoke every tag the model
@@ -181,6 +231,8 @@ async function readFileAsRows(
 	}
 
 	let start = 0;
+	// The field's shape is settled above, before any row is built; what is left
+	// here is what the value means.
 	// A retired tag must not fall through to the number fallback: `"059"` was an
 	// address whose line changed, and reading it as line 59 would serve a window
 	// the model never asked for. Before 0.4.1 every string got E_UNKNOWN here.
@@ -224,13 +276,18 @@ async function readFileAsRows(
 	let requested: number;
 	if (limit === undefined) {
 		requested = lines.length - start;
-	} else if (!Number.isFinite(limit)) {
-		throw new ToolError("E_BAD_SHAPE", `limit ${limit} is not a number of lines.`, {
-			next: "Pass a positive number of lines, or a negative one to leave that many off the end.",
-		});
 	} else {
+		// A number sent as a string has one reading, so it is taken; anything else
+		// keeps its own text and is named as it arrived ("limit true is not a
+		// number of lines", not "limit 10 is not a number").
+		const count = typeof limit === "string" ? quotedCount(limit) : limit;
+		if (count === undefined || !Number.isFinite(count)) {
+			throw new ToolError("E_BAD_SHAPE", `limit ${limit} is not a number of lines.`, {
+				next: "Pass a positive number of lines, or a negative one to leave that many off the end.",
+			});
+		}
 		const remaining = lines.length - start;
-		requested = limit < 0 ? remaining + Math.floor(limit) : Math.floor(limit);
+		requested = count < 0 ? remaining + Math.floor(count) : Math.floor(count);
 	}
 	if (requested <= 0) {
 		throw new ToolError(
@@ -326,12 +383,13 @@ export function createReadTool(snapshots: SnapshotStore) {
 		constrainedSampling: { type: "json_schema" as const, strict: "prefer" as const },
 		async execute(
 			_toolCallId: string,
-			params: { path: string; offset?: number | string; limit?: number; anchors?: boolean; help?: boolean },
-			_signal: AbortSignal | undefined,
+			params: { path: string; offset?: number | string; limit?: number | string; anchors?: boolean; help?: boolean },
+			signal: AbortSignal | undefined,
 			_onUpdate: unknown,
 			ctx: ExtensionContext,
 		) {
-			if (params.help) {
+			aborted(signal);
+			if (asFlag(params.help) === true) {
 				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
 			}
 			if (typeof params.path !== "string" || params.path.length === 0) {
@@ -343,12 +401,13 @@ export function createReadTool(snapshots: SnapshotStore) {
 					params.path,
 					params.offset,
 					params.limit,
-					params.anchors !== false,
+					asFlag(params.anchors) !== false,
 					ctx,
 					snapshots,
+					signal,
 				);
 			} catch (error) {
-				if (error instanceof ToolError) throw error;
+				if (error instanceof ToolError || signal?.aborted) throw error;
 				throw new Error(renderUnknown(error));
 			}
 			const unsupported = outcome.imageUnsupportedByModel;

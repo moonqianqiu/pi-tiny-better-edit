@@ -45,6 +45,19 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+      # A tag names an address, not a version: npm publishes whatever
+      # `version` package.json carries. A tag that does not match it would put
+      # a release on the registry that no tag points at — and the registry
+      # check below would ask about a version this run is not publishing.
+      - name: tag matches package.json
+        shell: bash
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "${TAG_NAME#v}" != "${version}" ]; then
+            echo "::error::tag ${TAG_NAME} does not match package.json version ${version}; refusing to publish."
+            exit 1
+          fi
+          echo "tag ${TAG_NAME} matches package.json ${version}"
       # Node 22 ships npm 10, which cannot do the OIDC exchange.
       - run: npm install -g npm@latest
       - run: npm ci

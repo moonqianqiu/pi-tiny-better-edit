@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { open, stat } from "node:fs/promises";
 import test from "node:test";
-import { anchorOf, rowsOf, workspace as makeWorkspace } from "./helpers.mjs";
+import { createJiti } from "jiti";
+import { anchorOf, plain, rowsOf, workspace as makeWorkspace } from "./helpers.mjs";
 
 /** Same harness, with a temp dir that says what it is for. */
 const workspace = (bytes) => makeWorkspace(bytes, "tiny-edge-");
+
+const jiti = createJiti(import.meta.url);
+const { prepareEditArguments } = await jiti.import("../src/edit.ts");
 
 test("a classic-Mac file splits on CR and keeps CR", async () => {
 	const ws = await workspace("a\rb\r");
@@ -174,6 +178,107 @@ test("malformed edit items are refused as E_BAD_SHAPE, not E_IO", async () => {
 	}
 });
 
+test("a flat edit with a malformed to, text or at is refused, not guessed", async () => {
+	// `prepareEditArguments` accepts `from`/`text`/`to`/`at` at the top level
+	// because some clients send that shape. A value it does not understand has to
+	// arrive at `assertEditItems` as itself: `text: null` dropped on the floor
+	// becomes a delete, `to: 5` becomes a single-line replacement, and
+	// `at: "inside"` becomes a rewrite. Each of those writes bytes the model never
+	// asked for, and the delete case is the one the protocol reserves for a
+	// *missing* field.
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const from = anchorOf(rows[1]);
+		const cases = [{ text: null }, { to: 5, text: "two!" }, { at: "inside", text: "two!" }];
+		for (const extra of cases) {
+			const field = Object.keys(extra)[0];
+			await assert.rejects(
+				() => ws.edit(prepareEditArguments({ path: "a.ts", from, ...extra })),
+				(error) => error.code === "E_BAD_SHAPE" && error.message.includes(field),
+				`the flat shape guessed instead of refusing: ${JSON.stringify(extra)}`,
+			);
+			assert.equal(await ws.text(), "one\ntwo\nthree\n");
+		}
+		// `null` is the one whose refusal has to say how to delete: a model that
+		// retried with `null` again would get the same sentence forever.
+		await assert.rejects(
+			() => ws.edit(prepareEditArguments({ path: "a.ts", from, text: null })),
+			(error) => error.code === "E_BAD_SHAPE" && /omit `text`/.test(error.message),
+		);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a flag sent as the string \"false\" is not read as truthy", async () => {
+	// Same class as the flat shape: a client that stringifies booleans is
+	// pretending to send a boolean. `undo: "false"` read by truthiness reverts
+	// the last edit — a write nobody asked for — and `anchors: "false"` would
+	// come back with tags it said it did not want.
+	const ws = await workspace("one\ntwo\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: "ONE" }] });
+		await ws.edit({ path: "a.ts", undo: "false", edits: [{ from: anchorOf(rows[1]), text: "TWO" }] });
+		assert.equal(await ws.text(), "ONE\nTWO\n", "`undo: \"false\"` reverted the previous edit");
+
+		// A spelling that cannot be read either way is refused, not guessed: `"yes"`
+		// used to be truthy and revert the last edit, and reading it as `false` would
+		// apply the edits instead — two different writes, neither one asked for. The
+		// undo record is still there at this point, so the old code really did revert.
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", undo: "yes", edits: [{ from: anchorOf(rows[1]), text: "TWO!" }] }),
+			(error) => error.code === "E_BAD_SHAPE" && /undo/.test(error.message),
+		);
+		assert.equal(await ws.text(), "ONE\nTWO\n", "an unreadable undo flag wrote something");
+
+		await ws.edit({ path: "a.ts", undo: "true" });
+		assert.equal(await ws.text(), "ONE\ntwo\n", "`undo: \"true\"` did not revert");
+
+		const page = await ws.read({ path: "a.ts", anchors: "false" });
+		assert.match(plain(page), /no anchors/);
+		assert.equal(rowsOf(page).length, 0);
+
+		// A client that stringifies numbers sends `"1"` / `"0"`; those have one
+		// reading too, so they are taken rather than refused. Fresh tags, because
+		// the undo above retired the one that named the line.
+		const fresh = rowsOf(await ws.read({ path: "a.ts" }));
+		await ws.edit({ path: "a.ts", undo: "0", edits: [{ from: anchorOf(fresh[1]), text: "TWO" }] });
+		assert.equal(await ws.text(), "ONE\nTWO\n", "`undo: \"0\"` was not read as false");
+		await ws.edit({ path: "a.ts", undo: "1" });
+		assert.equal(await ws.text(), "ONE\ntwo\n", "`undo: \"1\"` was not read as true");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a line number where an anchor belongs is named as that mistake", async () => {
+	// `from: 2` is the mistake the two tools' difference invites — `offset` takes
+	// line numbers, anchors do not. The flat shape used to answer "no edits were
+	// given" (the number was filtered out before any check saw it), and the nested
+	// one only said "must be a string"; neither told the model what it had done.
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		const from = anchorOf(rowsOf(await ws.read({ path: "a.ts" }))[0]);
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", from: 2, text: "TWO" }),
+			(error) => error.code === "E_BAD_SHAPE" && /line number/.test(error.message),
+		);
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: 2, text: "TWO" }] }),
+			(error) => error.code === "E_BAD_SHAPE" && /line number/.test(error.message),
+		);
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from, to: 3, text: "x" }] }),
+			(error) => error.code === "E_BAD_SHAPE" && /line number/.test(error.message),
+		);
+		assert.equal(await ws.text(), "one\ntwo\nthree\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("edits sent as text that is not JSON says so, not 'no edits'", async () => {
 	// `prepareEditArguments` accepts a JSON string because some clients send one.
 	// Text that is not JSON is a different mistake from sending nothing, and the
@@ -186,6 +291,41 @@ test("edits sent as text that is not JSON says so, not 'no edits'", async () => 
 			(error) => error.code === "E_BAD_SHAPE" && /is a string that is not a JSON array or object/.test(error.message),
 		);
 		assert.equal(await ws.text(), "a\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a lone UTF-16 surrogate in `text` is refused before the write", async () => {
+	// JSON can carry `"\ud800"`, but no encoding has bytes for it: `Buffer.from`
+	// substitutes U+FFFD, so the disk would hold a different character than the
+	// one the receipt prints. Refusing is the only answer that keeps "the bytes
+	// written are exactly the ones sent".
+	const ws = await workspace("a\nb\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: "a\uD800b" }] }),
+			(error) => error.code === "E_BAD_SHAPE" && /surrogate/.test(error.message),
+		);
+		assert.equal(await ws.text(), "a\nb\n", "nothing was written");
+		// The snapshot still names the file as it is: the refusal wrote nothing, so
+		// the anchor it was given still edits the line it was served for.
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: "A" }] });
+		assert.equal(await ws.text(), "A\nb\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a complete surrogate pair is written as itself", async () => {
+	// The check must reject lone surrogates, not every non-BMP character: an
+	// emoji is one code point held as a pair, and it is ordinary UTF-8 content.
+	const ws = await workspace("a\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: "a\u{1F600}b" }] });
+		assert.equal(await ws.text(), "a\u{1F600}b\n");
 	} finally {
 		await ws.cleanup();
 	}

@@ -65,9 +65,23 @@ jobs:
             exit 0
           fi
 
+          # The tag just before this one in version order, for the compare link:
+          # the tags endpoint lists by commit date, so only version sort puts
+          # v0.3.10 after v0.3.9 and a backfilled release on its real predecessor.
+          previous="$(
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/tags?per_page=100" -q '.[].name' \
+              | sort -V \
+              | awk -v tag="$TAG" '$0 == tag { print prev; exit } { prev = $0 }'
+          )"
+
           {
             cat section.md
-            printf '\n---\n\n`npm install pi-tiny-better-edit@%s` · [npm](https://www.npmjs.com/package/pi-tiny-better-edit)\n' "$version"
+            # GitHub's own notes end with this shape; the npm install line it
+            # replaces only repeated what the release title already says.
+            if [ -n "${previous}" ]; then
+              printf '\nFull Changelog: https://github.com/%s/compare/%s...%s\n' \
+                "${GITHUB_REPOSITORY}" "${previous}" "${TAG}"
+            fi
           } > body.md
 
       - name: create or update the release

@@ -159,6 +159,32 @@ function gbkEncoder(): Map<string, [number, number]> {
 	return table;
 }
 
+/**
+ * The index of the first UTF-16 surrogate that is not part of a pair, or -1.
+ *
+ * A lone surrogate is a string a JSON argument can still carry (`"\ud800"`),
+ * but no encoding has bytes for it: `Buffer.from(text, "utf-8")` silently
+ * replaces it with U+FFFD, which would write a different character than the
+ * model sent, and GBK has no mapping at all. Checking the text is the only
+ * place where "what was sent" and "what would be written" can still be
+ * compared.
+ */
+export function loneSurrogateAt(text: string): number {
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (code >= 0xd800 && code <= 0xdbff) {
+			const next = text.charCodeAt(i + 1);
+			if (next >= 0xdc00 && next <= 0xdfff) {
+				i++;
+				continue;
+			}
+			return i;
+		}
+		if (code >= 0xdc00 && code <= 0xdfff) return i;
+	}
+	return -1;
+}
+
 export function encodeGbk(text: string): Buffer {
 	const table = gbkEncoder();
 	const bytes: number[] = [];

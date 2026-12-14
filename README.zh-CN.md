@@ -89,6 +89,10 @@ edited src/cart.ts (-1 +1)
 | 内容与原来相同 | `E_NOOP`；连续三次变成 `E_LOOP` |
 | 写入失败 | `E_IO` + `publication: UNKNOWN` |
 | `text` 里还带着 `tag│` 前缀 | `E_BAD_SHAPE` |
+| `text` 里带着孤立的 UTF-16 代理项 | `E_BAD_SHAPE`——没有任何编码能存它，一个字都不写 |
+| 把行号当锚点用（`from: 2`） | `E_BAD_SHAPE`——锚点是行里的 3 字符 tag |
+| `undo: true` 和 `edits` 一起发 | `E_BAD_SHAPE`——一笔都不做；先单独 undo，再发这次编辑 |
+| `undo` 发成读不出方向的值（如 `"yes"`、`2`、`{}`） | `E_BAD_SHAPE`——一笔都不做；只有 `true`/`false`/`1`/`0`（含字符串写法）是唯一读法 |
 
 `UNKNOWN` 表示这次写可能落了盘、也可能没有，重试前先读一次。`help: true` 按需返回完整手册——长篇解释都放在那里，不问就不花 token。
 

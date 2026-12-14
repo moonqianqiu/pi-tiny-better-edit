@@ -68,9 +68,19 @@ Then:
 git tag v0.1.3 && git push origin v0.1.3
 ```
 
-The workflow installs the latest npm — Node 22 ships npm 10, which cannot perform the OIDC exchange — and publishes with provenance.
+The workflow installs the latest npm — Node 22 ships npm 10, which cannot perform the OIDC exchange — and publishes with provenance. Before `npm ci` it refuses a tag that does not match `package.json`'s `version`: npm publishes the file's version, not the tag's, so a mismatch would leave a registry version no tag points at.
 
 Until that entry exists, npm refuses the exchange with a 404/401 and the run goes red. The manual `npm publish` path above stays valid either way.
+
+### Release notes
+
+`.github/workflows/release.yml` writes the GitHub release body from the tag's own CHANGELOG section (read through the contents API — no checkout, because the repository is SHA-256), then ends it with `Full Changelog: https://github.com/<repo>/compare/<previous>...<tag>`. The predecessor is the tag just below this one in **version** order, not commit order, so a backfilled release still points at its real predecessor. A tag with no section in the changelog falls back to `--generate-notes`.
+
+Re-running it with `overwrite` rewrites an existing release — that is also the way an older release picks up the current footer:
+
+```
+Actions -> release -> Run workflow -> tag=v0.5.0, overwrite=true
+```
 
 ## CI
 

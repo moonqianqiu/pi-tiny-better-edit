@@ -21,7 +21,7 @@
 
 脚本化模型按工具的**真实返回**决定下一步，所以它测的是"模型能不能用"，不是"函数能不能跑"。
 
-这一层**只有四条**，每条都要起一个真 pi 进程、跑十几秒。多加一条的判据不是"想到了一个场景"，而是"这条的正确性依赖模型在上一轮看到了什么"——不依赖的，放在单测里更快也更好定位。
+这一层**只有五条**，每条都要起一个真 pi 进程、跑十几秒。多加一条的判据不是"想到了一个场景"，而是"这条的正确性依赖模型在上一轮看到了什么"——不依赖的，放在单测里更快也更好定位。每条都比对目标文件的**最终字节**，并把 pi 的**退出码**折进同一个判定：`timeout`、非 0 都算失败（pi 可以在写完文件之后崩掉，只看内容会把那当成通过）。
 
 **已验证（`npm run e2e`，真机 pi（当前 devDep 1.10.0）+ 本地 OpenAI 兼容 mock 端点）**：
 
@@ -31,12 +31,13 @@
 | 读 → 外部改目标行 → 用 `E_STALE` 回吐的锚直接重试 | ✅ 一次成功，无 re-read |
 | 读 → 改 → 用 diff 里的新锚再改 | ✅ 一次成功，无 re-read |
 | `offset: "2"`（被加引号的行号）+ `limit` → 该页的锚点 → 改该行 | ✅ 分页与锚点都对 |
+| 读 → 改 → `{path, undo: true}` | ✅ 文件回到原字节，回执含 `undone a.ts` |
 
 第 2 条第一次跑就抓到一个真 bug：`E_STALE` 回吐里的"新锚"是 `windowRows` 临时重建的，从未进过快照，模型照着它重试只会拿到 `E_UNKNOWN`——**声称的零成本恢复其实是假的**。修法是拒绝路径上把回吐的窗口行 `adopt` 进快照（`SnapshotStore.adopt`），并发抖的 `next` 文案由"Read the file again"改成"Retry with the fresh anchor printed below"。单测（`the anchor printed in a rejection can be used immediately`）与 e2e 双重锁住。
 
 第 3 条同时验证了"diff 里的新锚可用"这条免 read 承诺；它此前失效过一次，原因是 `servedFrom/servedTo` 按范围授权，与实际印出的行并不一致。
 
-另外五类拒绝路径不进这一层：跨文件串用锚点（`E_FOREIGN`）、批量区间重叠（`E_OVERLAP`）、把 `x9k│` 前缀抄进 `text`（`E_BAD_SHAPE`）、同一 no-op 连打（`E_LOOP`）、写失败三态（`UNKNOWN`）。它们的正确性在返回值里就能判定，不需要模型参与，因此在 `test/tools.test.mjs` 与 `test/edge.test.mjs` 里按错误码直接断言——167 条在本机 Windows 约 60 秒，其中大半花在锁用例要起的子进程上。其中 9 条在 `test/render.test.mjs`：用 identity 主题直接调 `renderCall`/`renderResult`，锁住原生标题与 `~` 缩写、折叠与展开同体、三色、undo/真实 help 不吃 diff 色、没有变更行的回执保留摘要、报错只吃 error、partial 零行。
+另外五类拒绝路径不进这一层：跨文件串用锚点（`E_FOREIGN`）、批量区间重叠（`E_OVERLAP`）、把 `x9k│` 前缀抄进 `text`（`E_BAD_SHAPE`）、同一 no-op 连打（`E_LOOP`）、写失败三态（`UNKNOWN`）。它们的正确性在返回值里就能判定，不需要模型参与，因此在 `test/tools.test.mjs` 与 `test/edge.test.mjs` 里按错误码直接断言——180 条在本机 Windows 约 60 秒，其中大半花在锁用例要起的子进程上。其中 9 条在 `test/render.test.mjs`：用 identity 主题直接调 `renderCall`/`renderResult`，锁住原生标题与 `~` 缩写、折叠与展开同体、三色、undo/真实 help 不吃 diff 色、没有变更行的回执保留摘要、报错只吃 error、partial 零行。参数形状的五条在 `test/edge.test.mjs`：未配对的 UTF-16 代理项被 `E_BAD_SHAPE` 拦下且一个字节不写、完整代理对（emoji）照常落盘、扁平形状的畸形 `to`/`text`/`at` 各自点名字段（`text: null` 不再变成删除，拒绝里还带"要删就整个省略"）、布尔写成字符串（`undo: "false"` 不撤销 / `"true"` 撤销 / `"0"`、`"1"` 同样按布尔读 / `anchors: "false"` 印纯行，而 `undo: "yes"` 这类读不出方向的写法直接 `E_BAD_SHAPE`、文件不动、undo 记录还在）、行号当锚点被点名；`test/tools.test.mjs` 另锁 `limit: "2"` 与 `offset: [2]` 的两面（前者照读、后者拒绝）、`offset: NaN` 同样拒绝、`offset: {}`/`true` 在 33,000 行文件上报的是 `E_BAD_SHAPE` 而不是 `E_TOO_LARGE`（形态检查先于 rows 构建）、`undo` 带 `edits` 一笔不做、已取消的调用读不到也写不进（`read` 之后快照仍为空）、以及 33,000 行用例里 `anchors: false` 已传时不再重复建议这个开关。
 
 CI 在 Ubuntu 和 Windows 上各跑一次 e2e，都是对着 `@latest`（用户正在跑的版本）；锁定版本只用于单测基线，不额外跑旧版 e2e。
 

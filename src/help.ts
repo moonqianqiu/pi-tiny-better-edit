@@ -81,6 +81,7 @@ Returns \`<path> · <n> lines\` then one row per line:
   A character GBK has no bytes for (emoji, most scripts beyond Chinese/ASCII) is refused,
   never re-encoded: the file's encoding is a fact about the file, not a parameter.
 - Bytes that are neither UTF-8 nor GBK can be read but not edited.
+- \`text\` must be valid text: a lone UTF-16 surrogate (half of a pair) has no bytes in any encoding, so it is refused rather than written as U+FFFD.
 - \`text\` is forgiving: a stray trailing CR is dropped, and one trailing newline is ignored.
 
 ## Indentation

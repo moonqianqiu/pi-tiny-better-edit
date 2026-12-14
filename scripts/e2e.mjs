@@ -54,6 +54,18 @@ function anchorFor(text, needle) {
 
 const toolResults = (messages) => messages.filter((message) => message.role === "tool").map((m) => String(m.content));
 
+/**
+ * How the run ended, as a sentence — or `undefined` for a clean exit. `code` is
+ * the string `"timeout"` when this script killed the child, `null` when a signal
+ * did, a number for a normal exit.
+ */
+function endingOf(code) {
+	if (code === "timeout") return "the run timed out";
+	if (code === 0) return undefined;
+	if (code === null) return "pi was killed by a signal";
+	return `pi exited ${code}`;
+}
+
 async function run({ name, files, prompt, script, expected }) {
 	const root = await mkdtemp(join(tmpdir(), "pi-tiny-e2e-"));
 	const agentDir = join(root, "agent");
@@ -129,8 +141,14 @@ async function run({ name, files, prompt, script, expected }) {
 	const actual = await readFile(join(workDir, Object.keys(files)[0]), "utf-8").catch(() => "");
 	await rm(root, { recursive: true, force: true });
 
-	if (actual !== expected) {
-		console.error(`${out.trim()}\n\nFAIL ${name}: exit ${code}\n  got:      ${JSON.stringify(actual)}\n  expected: ${JSON.stringify(expected)}`);
+	// A run that ends in a timeout, a crash, or a non-zero exit is not a pass:
+	// pi can exit badly after the writes landed, and comparing the file alone
+	// would call that success.
+	const ending = endingOf(code);
+	if (ending || actual !== expected) {
+		console.error(
+			`${out.trim()}\n\nFAIL ${name}: ${ending ?? "file content"}\n  got:      ${JSON.stringify(actual)}\n  expected: ${JSON.stringify(expected)}`,
+		);
 		process.exit(1);
 	}
 	console.log(`ok  ${name}  (pi exit ${code})`);
@@ -204,6 +222,24 @@ await run({
 		if (results.length > 1) return { text: "done" };
 		if (!/a\.ts · lines 2-2 of 4/.test(results[0])) throw new Error(`expected line 2, got:\n${results[0]}`);
 		return { name: "edit", args: { path: "a.ts", edits: [{ from: anchorFor(results[0], "two"), text: "# TWO" }] } };
+	},
+});
+
+// 5. Undo is a tool call too, and it has to put the exact bytes back inside
+// real pi — the unit tests drive the store directly, this drives the wiring.
+await run({
+	name: "undo restores the file through the tool",
+	files: { "a.ts": "alpha\nbeta\n" },
+	prompt: "edit then undo",
+	expected: "alpha\nbeta\n",
+	async script(results) {
+		if (results.length === 0) return { name: "read", args: { path: "a.ts" } };
+		if (results.length === 1) {
+			return { name: "edit", args: { path: "a.ts", edits: [{ from: anchorFor(results[0], "alpha"), text: "ALPHA" }] } };
+		}
+		if (results.length === 2) return { name: "edit", args: { path: "a.ts", undo: true } };
+		if (!/undone a\.ts/.test(results[2])) throw new Error(`expected an undo receipt, got:\n${results[2]}`);
+		return { text: "done" };
 	},
 });
 

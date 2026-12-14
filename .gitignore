@@ -19,3 +19,6 @@ Thumbs.db
 
 # Local test credentials
 .testkey
+
+# Child scripts the lock tests write and remove in a finally; a killed run can leave one
+test/.lock-child-*.mjs

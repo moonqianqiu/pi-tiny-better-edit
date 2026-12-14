@@ -25,15 +25,17 @@ export async function workspace(initial, prefix = "tiny-edit-", name = "a.ts", m
 	const read = createReadTool(snapshots);
 	const edit = createEditTool(snapshots, undo);
 	const ctx = { cwd: dir, model };
-	const call = (tool, params) => tool.execute("id", params, undefined, undefined, ctx);
+	const call = (tool, params, signal) => tool.execute("id", params, signal, undefined, ctx);
 	return {
 		dir,
 		file,
 		snapshots,
 		undo,
 		call,
-		read: (params) => call(read, params),
-		edit: (params) => call(edit, params),
+		readTool: read,
+		editTool: edit,
+		read: (params, signal) => call(read, params, signal),
+		edit: (params, signal) => call(edit, params, signal),
 		text: () => readFile(file, "utf-8"),
 		bytes: () => readFile(file),
 		cleanup: () => removeDir(dir),

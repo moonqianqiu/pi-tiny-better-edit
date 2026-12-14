@@ -174,6 +174,29 @@ test("a plain read can read past the anchor space, an anchored one cannot", asyn
 			() => ws.read({ path: "a.ts" }),
 			(err) => err.code === "E_TOO_LARGE" && /32768/.test(err.message) && /anchors: false/.test(err.message),
 		);
+
+		// With the flag already off, repeating "anchors: false" is advice to do
+		// what the call just did; the offset is the one thing left to fix.
+		await assert.rejects(
+			() => ws.read({ path: "a.ts", offset: "line 1", anchors: false }),
+			(err) =>
+				err.code === "E_TOO_LARGE" &&
+				/integer `offset`/.test(err.message) &&
+				!/anchors: false/.test(err.message),
+		);
+
+		// A field whose type is wrong is named before the anchor space is blamed:
+		// checked after the row build, `offset: {}` here reported "too large to
+		// anchor" (and suggested `anchors: false`) about a request whose only
+		// mistake was the field, after paying a whole anchor build to say it.
+		await assert.rejects(
+			() => ws.read({ path: "a.ts", offset: {} }),
+			(err) => err.code === "E_BAD_SHAPE" && /`offset`/.test(err.message) && !/32768/.test(err.message),
+		);
+		await assert.rejects(
+			() => ws.read({ path: "a.ts", offset: true }),
+			(err) => err.code === "E_BAD_SHAPE" && /`offset`/.test(err.message) && !/32768/.test(err.message),
+		);
 	} finally {
 		await ws.cleanup();
 	}
@@ -850,6 +873,26 @@ test("limit follows slice semantics, and an empty page is refused", async () => 
 		await assert.rejects(() => asked({ limit: -5 }), /E_BAD_SHAPE/);
 		await assert.rejects(() => asked({ offset: 3, limit: -1 }), /E_BAD_SHAPE/);
 		await assert.rejects(() => asked({ offset: 4 }), /E_BAD_SHAPE/);
+		// A number sent as a string has one reading, so `limit: "2"` is a limit —
+		// the same tolerance `offset` has had since 0.4.1 — and text that is not a
+		// number is named by the value it arrived as.
+		assert.match(plain(await asked({ limit: "2" })), /a\.ts · lines 1-2 of 3/);
+		assert.match(plain(await asked({ limit: " -1 " })), /a\.ts · lines 1-2 of 3/);
+		await assert.rejects(
+			() => asked({ limit: "many" }),
+			(error) => error.code === "E_BAD_SHAPE" && /limit many is not a number/.test(error.message),
+		);
+		// An `offset` that is neither a line nor an anchor used to be dropped and
+		// the first page served, as if the field had not been sent at all. A `NaN`
+		// is a number and still not an address: same refusal, not the same silence.
+		await assert.rejects(
+			() => asked({ offset: [2] }),
+			(error) => error.code === "E_BAD_SHAPE" && /line number or an anchor/.test(error.message),
+		);
+		await assert.rejects(
+			() => asked({ offset: Number.NaN }),
+			(error) => error.code === "E_BAD_SHAPE" && /line number or an anchor/.test(error.message),
+		);
 	} finally {
 		await ws.cleanup();
 	}
@@ -918,6 +961,27 @@ test("undo restores the previous bytes", async () => {
 		assert.equal(await ws.text(), "A\r\nb\r\n");
 		await ws.edit({ path: "a.ts", undo: true });
 		assert.equal(await ws.text(), "a\r\nb\r\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("undo with edits in one call is refused, not answered halfway", async () => {
+	// The tool used to run the undo and drop the edits without a word: a write, made
+	// for half of what the model asked. One call, one action — and since nothing
+	// happened, the undo record is still there for the follow-up.
+	const ws = await workspace("one\ntwo\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: "ONE" }] });
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", undo: true, edits: [{ from: anchorOf(rows[1]), text: "TWO" }] }),
+			(error) => error.code === "E_BAD_SHAPE" && /undo/.test(error.message),
+		);
+		assert.equal(await ws.text(), "ONE\ntwo\n");
+
+		await ws.edit({ path: "a.ts", undo: true });
+		assert.equal(await ws.text(), "one\ntwo\n");
 	} finally {
 		await ws.cleanup();
 	}
@@ -1065,5 +1129,39 @@ test("two first lines for an empty file collide instead of one winning", async (
 		assert.equal(await ws.text(), "", "a refused batch writes nothing");
 	} finally {
 		await ws.cleanup();
+	}
+});
+
+test("a cancelled call stops before it reads or writes", async () => {
+	// These tools replace the built-in pair, and the built-in rejects as soon as the
+	// host aborts. An abort that was ignored kept reading a page (or waiting out the
+	// mutation queue and the lock) for a turn the user had already cancelled.
+	const ws = await workspace("one\ntwo\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const cancelled = new AbortController();
+		cancelled.abort();
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: "ONE" }] }, cancelled.signal),
+			(error) => error.message === "Operation aborted",
+		);
+		assert.equal(await ws.text(), "one\ntwo\n");
+	} finally {
+		await ws.cleanup();
+	}
+
+	// A cancelled read took the page and stored a snapshot for it; now it returns
+	// nothing at all, exactly like the built-in.
+	const fresh = await workspace("alpha\nbeta\n");
+	try {
+		const cancelled = new AbortController();
+		cancelled.abort();
+		await assert.rejects(
+			() => fresh.read({ path: "a.ts" }, cancelled.signal),
+			(error) => error.message === "Operation aborted",
+		);
+		assert.equal(fresh.snapshots.get(await realpath(fresh.file)), undefined);
+	} finally {
+		await fresh.cleanup();
 	}
 });

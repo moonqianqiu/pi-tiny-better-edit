@@ -19,11 +19,13 @@ import {
 	encodeGbk,
 	isPlaceholderLine,
 	joinLines,
+	loneSurrogateAt,
 	statFile,
 	textToLines,
 	withVirtualEmptyLine,
 	writeFileAtomic,
 } from "./bytes.ts";
+import { asFlag } from "./args.ts";
 import { renderDiff } from "./diff.ts";
 import { renderEditCall, renderEditResult } from "./render.ts";
 import { ToolError, renderUnknown } from "./errors.ts";
@@ -73,12 +75,22 @@ export function prepareEditArguments(input: unknown): unknown {
 		args.edits = [args.edits];
 	}
 
-	if (typeof args.from === "string") {
-		const list = Array.isArray(args.edits) ? [...(args.edits as EditItem[])] : [];
-		const item: EditItem = { from: args.from };
-		if (typeof args.to === "string") item.to = args.to;
-		if (typeof args.text === "string") item.text = args.text;
-		if (args.at === "before" || args.at === "after") item.at = args.at;
+	// The flat shape is the *only* shape when no non-empty `edits` array came with
+	// it. A `from` of the wrong type still has to reach `assertEditItems`: dropping
+	// it here would answer "no edits were given" about a call that gave one.
+	const hasEditsArray = Array.isArray(args.edits) && args.edits.length > 0;
+	if (typeof args.from === "string" || (!hasEditsArray && args.from !== undefined)) {
+		const list: unknown[] = Array.isArray(args.edits) ? [...args.edits] : [];
+		// Values travel as the client sent them; `assertEditItems` is the one place
+		// that decides what each field may be. Filtering by type here would answer
+		// the wrong question: `text: null` dropped on the floor reads as a delete,
+		// `to: 5` as a single-line replacement, `at: "inside"` as a rewrite — writes
+		// the model never asked for, made out of the mistake the check exists to
+		// name.
+		const item: Record<string, unknown> = { from: args.from };
+		if (args.to !== undefined) item.to = args.to;
+		if (args.text !== undefined) item.text = args.text;
+		if (args.at !== undefined) item.at = args.at;
 		list.push(item);
 		args.edits = list;
 		delete args.from;
@@ -96,6 +108,11 @@ export function prepareEditArguments(input: unknown): unknown {
  * `at: "inside"` is silently treated as a replacement by `applyEdits`.
  */
 function assertEditItems(items: unknown[]): asserts items is EditItem[] {
+	// A number where an anchor belongs is almost always the same mistake — a
+	// line number, taken from a plain read or from `offset`'s habit — and the
+	// generic "must be a string" leaves the model nowhere to go. Anchors are
+	// 3-character tags; the hint says so.
+	const lineNumberHint = { next: "Read the file with anchors (on by default) and use a 3-character tag from its rows." };
 	for (const [index, item] of items.entries()) {
 		const label = `edit ${index + 1}`;
 		if (!item || typeof item !== "object" || Array.isArray(item)) {
@@ -105,13 +122,34 @@ function assertEditItems(items: unknown[]): asserts items is EditItem[] {
 		}
 		const value = item as Record<string, unknown>;
 		if (typeof value.from !== "string" || value.from.length === 0) {
-			throw new ToolError("E_BAD_SHAPE", `${label}.from must be a non-empty anchor string.`);
+			throw new ToolError(
+				"E_BAD_SHAPE",
+				typeof value.from === "number"
+					? `${label}.from is a line number; anchors are the 3-character tags from the rows.`
+					: `${label}.from must be a non-empty anchor string.`,
+				typeof value.from === "number" ? lineNumberHint : undefined,
+			);
 		}
 		if (value.to !== undefined && typeof value.to !== "string") {
-			throw new ToolError("E_BAD_SHAPE", `${label}.to must be a string anchor when present.`);
+			throw new ToolError(
+				"E_BAD_SHAPE",
+				typeof value.to === "number"
+					? `${label}.to is a line number; anchors are the 3-character tags from the rows.`
+					: `${label}.to must be a string anchor when present.`,
+				typeof value.to === "number" ? lineNumberHint : undefined,
+			);
 		}
 		if (value.text !== undefined && typeof value.text !== "string") {
-			throw new ToolError("E_BAD_SHAPE", `${label}.text must be a string when present.`);
+			// `null` is JSON's "nothing here", and it used to be filtered out of the
+			// flat shape and read as an omitted `text` — the one shape that deletes a
+			// line. The refusal says how to delete on purpose, so a retry does not
+			// carry the same value the check exists to name.
+			throw new ToolError("E_BAD_SHAPE", `${label}.text must be a string when present.`, {
+				next:
+					value.text === null
+						? "To delete the line, omit `text` entirely; `null` is not read as a delete."
+						: "Send the replacement text as a string, or omit `text` to delete the line.",
+			});
 		}
 		if (value.at !== undefined && value.at !== "before" && value.at !== "after") {
 			throw new ToolError("E_BAD_SHAPE", `${label}.at must be "before" or "after" when present.`);
@@ -126,6 +164,9 @@ function loopKey(edits: EditItem[]): string {
 /**
  * Text that cannot be written back, refused before the write rather than after:
  *
+ *   - a lone UTF-16 surrogate has no bytes in either encoding: UTF-8 would
+ *     store U+FFFD instead of the character the model meant, and GBK has no
+ *     mapping at all;
  *   - a copied row starts with `tag│`; writing that back stores the anchor as
  *     content, and the next read then shows an anchor inside the file;
  *   - a NUL byte makes the file binary, which `read` itself refuses — so a
@@ -134,6 +175,13 @@ function loopKey(edits: EditItem[]): string {
 function assertWritableText(items: EditItem[]): void {
 	for (const item of items) {
 		if (item.text === undefined) continue;
+		const lone = loneSurrogateAt(item.text);
+		if (lone !== -1) {
+			throw new ToolError("E_BAD_SHAPE", "`text` carries an unpaired UTF-16 surrogate, which no encoding can store.", {
+				next: "Send a complete character (a valid pair, or a plain code point) instead; a lone surrogate would be written as U+FFFD.",
+				detail: [` U+${item.text.charCodeAt(lone).toString(16).toUpperCase().padStart(4, "0")} at index ${lone}`],
+			});
+		}
 		if (item.text.includes("\u0000")) {
 			throw new ToolError("E_BAD_SHAPE", "`text` contains a NUL byte, which would make the file binary.", {
 				next: "Remove the NUL; `read` refuses files that contain one.",
@@ -149,6 +197,35 @@ function assertWritableText(items: EditItem[]): void {
 			});
 		}
 	}
+}
+
+/**
+ * `undo` is the one flag that decides a write on its own, so an unreadable
+ * spelling is refused rather than read as "not undo": `undo: "yes"` used to be
+ * truthy in the old code and revert the last edit, and after `asFlag` it would
+ * have fallen through and applied the edits instead. Both are writes the caller
+ * did not ask for; naming the bad value is the only answer that does neither.
+ */
+function readUndoFlag(value: unknown): boolean {
+	const flag = asFlag(value);
+	if (flag === undefined || flag === null) return false;
+	if (typeof flag !== "boolean") {
+		throw new ToolError("E_BAD_SHAPE", "`undo` must be true or false.", {
+			next: "Send `undo: true` to undo the last edit, or omit it; `true`/`false` and `1`/`0` are read as the flag, also as strings.",
+		});
+	}
+	return flag;
+}
+
+/**
+ * Whether this call carries a non-empty `edits`, in any of the shapes a client
+ * can send it: an array, a JSON string, or a single object (`prepareEditArguments`
+ * has already unwrapped the last two where it could).
+ */
+function givenEdits(edits: unknown): boolean {
+	if (Array.isArray(edits)) return edits.length > 0;
+	if (typeof edits === "string") return edits.trim().length > 0;
+	return edits != null;
 }
 
 export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore) {
@@ -176,11 +253,28 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 			const aborted = () => {
 				if (signal?.aborted) throw new Error("Operation aborted");
 			};
-			if (params.help) {
+			// The built-in rejects a cancelled call before it reads the file; without
+			// this, a cancelled edit still waited for the mutation queue and the file
+			// lock before noticing. Checks stay after every await (not in a listener),
+			// so the queue is never released while a write is in flight.
+			aborted();
+			if (asFlag(params.help) === true) {
 				return { content: [{ type: "text" as const, text: renderHelp() }], details: { help: true } };
 			}
 			if (typeof params.path !== "string" || params.path.length === 0) {
 				throw new ToolError("E_BAD_SHAPE", "`path` must be a non-empty string.");
+			}
+			// Read once, strictly: a flag decides a write here, so an unreadable
+			// spelling is named instead of being guessed into either branch.
+			const undo = readUndoFlag(params.undo);
+			// `undo` and `edits` in one call is two requests in one. The tool used to
+			// run the undo and drop the edits without a word: a write, made for half
+			// the message. One call, one action — and the undo itself is untouched,
+			// so the caller loses nothing but a round trip.
+			if (undo && givenEdits(params.edits)) {
+				throw new ToolError("E_BAD_SHAPE", "`undo` and `edits` arrived in one call; nothing was applied.", {
+					next: "Send `undo: true` alone, then the edit you want as the next call.",
+				});
 			}
 
 			const requested = resolvePath(params.path, ctx.cwd);
@@ -194,7 +288,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 				return await withFileMutationQueue(abs, () =>
 					withFileLock(abs, async () => {
 						aborted();
-						if (params.undo) return await undoLast(abs, display, snapshots, undoRecords);
+						if (undo) return await undoLast(abs, display, snapshots, undoRecords);
 
 						const snapshot = snapshots.get(abs);
 						if (!snapshot) {
