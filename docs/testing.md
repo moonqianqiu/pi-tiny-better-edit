@@ -38,7 +38,7 @@
 
 另外五类拒绝路径不进这一层：跨文件串用锚点（`E_FOREIGN`）、批量区间重叠（`E_OVERLAP`）、把 `x9k│` 前缀抄进 `text`（`E_BAD_SHAPE`）、同一 no-op 连打（`E_LOOP`）、写失败三态（`UNKNOWN`）。它们的正确性在返回值里就能判定，不需要模型参与，因此在 `test/tools.test.mjs` 与 `test/edge.test.mjs` 里按错误码直接断言——167 条在本机 Windows 约 60 秒，其中大半花在锁用例要起的子进程上。其中 9 条在 `test/render.test.mjs`：用 identity 主题直接调 `renderCall`/`renderResult`，锁住原生标题与 `~` 缩写、折叠与展开同体、三色、undo/真实 help 不吃 diff 色、没有变更行的回执保留摘要、报错只吃 error、partial 零行。
 
-CI 在 Ubuntu 和 Windows 上各跑一次 e2e，都是对着 `@latest`（用户正在跑的版本）；锁定版本只用于单测基线，不作为旧版 pi 的行为承诺。
+CI 在 Ubuntu 和 Windows 上各跑一次 e2e，都是对着 `@latest`（用户正在跑的版本）；锁定版本只用于单测基线，不额外跑旧版 e2e。
 
 ## 3. token 测量
 
