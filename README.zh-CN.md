@@ -158,8 +158,9 @@ edited src/cart.ts (-1 +1)
 - [docs/plugins.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/plugins.md) — 六个同类插件：借了什么、拒了什么
 - [docs/testing.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/testing.md) — 每层验证证明什么，以及它抓到过的真 bug
 - [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md) — 测量方法与全部保留意见
-- [docs/audit-pi-1.8.0.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-pi-1.8.0.md) — 与 pi 内置 `read` / `edit` 的逐条行为对照
+- [docs/audit-pi-1.8.0.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-pi-1.8.0.md) — 与 pi 内置 `read` / `edit` 的逐条行为对照，已复核到 1.10.0
 - [docs/development.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/development.md) — 脚本、CI 与发布
+- 自审计记录（历史，不再更新）：[2026-12-10](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-2026-12-10.md)、[2026-12-11](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-2026-12-11.md)、[2026-12-13](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-2026-12-13.md)
 - [CHANGELOG.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/CHANGELOG.md) — 逐版本变更
 
 MIT.

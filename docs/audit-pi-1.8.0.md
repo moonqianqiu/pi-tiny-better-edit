@@ -1,10 +1,12 @@
-# 内置工具行为对齐审计（pi 1.8.0）
+# 内置工具行为对齐审计（pi 1.8.0–1.10.0）
 
 审计对象：`dist/core/tools/{read,edit,edit-diff,truncate,path-utils}.js`。目的：确保不因为"重写"而丢掉内置工具已经处理好的常见问题。
 
 这份审计与版本绑定，pi 升级后必须重跑；设计决策本身在 [design.md](./design.md)，不随版本过时。
 
 2026-12-10 按 1.9.0 复核过一遍：R2 / R4 / R5 / R8 / R12 与 §4 的"我们的做法"列此前写的是意图而非事实，已按代码改写；有意偏离的地方标了原因。凡是标注"同"的行，都以 `src/` 里的实现为准，不以这张表为准。
+
+2026-12-14 在 1.10.0 上复核了 `renderCall` / `renderResult` 与 `ToolRenderContext` 的接口，并在 1.10.0 下跑过全量测试；read/edit 对齐表本身仍以 1.9.0 复核为准，下一次大版本升级前需要重跑。
 
 ## 1. read：必须复刻
 
@@ -36,7 +38,7 @@
 | E7 | 路径归一 | 同 R1 | 同 |
 | E8 | 约束采样 | `constrainedSampling: { type: "json_schema", strict: "prefer" }` | 同 |
 | E9 | 写回保真 | 匹配在 LF 归一化空间，回贴原文，未触碰行字节不变 | 逐行终止符模型（design.md §4.5）达成同一目标 |
-| E10 | 渲染 | 自带 diff 渲染器 | v1 用默认渲染，v2 再补 |
+| E10 | 渲染 | 自带 diff 渲染器 | 0.5.0 起自带 `renderCall` / `renderResult`：标题 `edit <path>`，正文按 `content` 里的带锚回执上色；不写 `renderShell`，沿用 Pi 默认壳；HTML 导出仍走模板 fallback（上游白名单） |
 
 ## 3. 有意的偏离
 
@@ -51,6 +53,8 @@
 ## 4. 实际复用的公开 API
 
 运行时导入五个，全部在包根公开：`withFileMutationQueue`（edit 的进程内队列）、`detectSupportedImageMimeTypeFromFile` / `convertToPng` / `resizeImage` / `formatDimensionNote`（图片路径，见 R2）。
+
+TUI 渲染另用 `@earendil-works/pi-tui` 的 `Text`、`hyperlink` 与 `getCapabilities`；它们不在 `pi-coding-agent` 包根导出，所以 `pi-tui` 是单独的 peer 依赖。
 
 审计时列为"应复用"、最终**没有**采用的，逐个说明原因：
 
