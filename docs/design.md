@@ -18,7 +18,7 @@
 | [plugins.md](./plugins.md) | 六个同类插件借了什么、拒了什么、何时重审 | 别人发版就可能过时，带抓取日期 |
 | [testing.md](./testing.md) | 四层验证各验什么、e2e 抓到过哪些真 bug | 测试策略变了才改 |
 | [bench.md](./bench.md) | token 数字与 A/B 结果（数字的唯一出处） | 每次改提示词或锚点格式 |
-| [audit-pi-1.8.0.md](./audit-pi-1.8.0.md) | 与 pi 内置 `read` / `edit` 的逐条行为对齐表（1.8.0–1.10.0 复核） | pi 升级后必须重跑 |
+| [audit-pi-1.8.0.md](./audit-pi-1.8.0.md) | 与 pi 内置 `read` / `edit` 的逐条行为对齐表（1.8.0–1.10.0；1.10.0 只补查渲染接口） | pi 升级后必须重跑 |
 | [development.md](./development.md) | 脚本、发版、CI、仓库注意事项 | 流程变了才改 |
 
 ### 历史审计（只读）

@@ -158,7 +158,7 @@ The full comparison, including what each one charges in resident prompt tokens: 
 - [docs/plugins.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/plugins.md) — the six comparable plugins: what we borrowed, what we refused
 - [docs/testing.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/testing.md) — what each layer of testing proves, and the real bugs it caught
 - [docs/bench.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md) — measurement method and every caveat
-- [docs/audit-pi-1.8.0.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-pi-1.8.0.md) — line-by-line comparison with pi's built-in `read` / `edit`, rechecked through 1.10.0
+- [docs/audit-pi-1.8.0.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-pi-1.8.0.md) — line-by-line comparison with pi's built-in `read` / `edit`; the 1.10.0 check covers the renderer hooks only
 - [docs/development.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/development.md) — scripts, CI, and publishing
 - Self-audit records (historical, not updated): [2026-12-10](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-2026-12-10.md), [2026-12-11](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-2026-12-11.md), [2026-12-13](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/audit-2026-12-13.md)
 - [CHANGELOG.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/CHANGELOG.md) — what changed, version by version
