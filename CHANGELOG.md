@@ -2,7 +2,7 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
-## 0.5.0 — 2026-12-13
+## 0.5.0 — 2026-12-14
 
 **`edit` no longer opens to an empty body in the TUI.** Pi's built-in edit renderer only reads `details.diff` and `edits[].oldText/newText`; tiny's result keeps the diff in `content` with tags, and its parameters are `from`/`text`/`at`, so expanding the line showed only `edit <path>`. The tool now carries its own `renderCall`/`renderResult`, so Pi stops falling back to the built-in pair.
 
