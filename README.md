@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/moonqianqiu/pi-tiny-better-edit/actions/workflows/ci.yml/badge.svg)](https://github.com/moonqianqiu/pi-tiny-better-edit/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/pi-tiny-better-edit)](https://www.npmjs.com/package/pi-tiny-better-edit)
-[![license](https://img.shields.io/npm/l/pi-tiny-better-edit)](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/LICENSE)
+[![license](https://img.shields.io/github/license/moonqianqiu/pi-tiny-better-edit)](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/LICENSE)
 
 `read` and `edit` for [pi](https://pi.dev), replaced by an anchor protocol: the model addresses a line by a 3-character hash instead of reproducing its old text, and every refusal comes back with the rows needed to retry.
 
@@ -160,4 +160,4 @@ The maintainer index is [docs/README.md](https://github.com/moonqianqiu/pi-tiny-
 
 The three documents most often opened: [design](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md) (protocol and correctness), [decisions](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/decisions.md) (what was rejected and why), [bench](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md) (every number and caveat). Version history: [CHANGELOG.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/CHANGELOG.md).
 
-MIT.
+MPL-2.0.

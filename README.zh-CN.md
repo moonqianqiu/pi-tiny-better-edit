@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/moonqianqiu/pi-tiny-better-edit/actions/workflows/ci.yml/badge.svg)](https://github.com/moonqianqiu/pi-tiny-better-edit/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/pi-tiny-better-edit)](https://www.npmjs.com/package/pi-tiny-better-edit)
-[![license](https://img.shields.io/npm/l/pi-tiny-better-edit)](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/LICENSE)
+[![license](https://img.shields.io/github/license/moonqianqiu/pi-tiny-better-edit)](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/LICENSE)
 
 给 [pi](https://pi.dev) 的 `read` 与 `edit`，换成锚点协议：模型用 3 个字符的哈希定位一行，不再复述旧文本；每一次拒绝都连同重试所需的行一起返回。
 
@@ -160,4 +160,4 @@ edited src/cart.ts (-1 +1)
 
 最常看的三个入口：[设计](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/design.md)（协议与正确性）、[决策](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/decisions.md)（拒了什么、为什么）、[基准](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/docs/bench.md)（每个数字与全部 caveat）。版本记录：[CHANGELOG.md](https://github.com/moonqianqiu/pi-tiny-better-edit/blob/main/CHANGELOG.md)。
 
-MIT.
+MPL-2.0.
