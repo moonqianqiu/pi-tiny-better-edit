@@ -2,7 +2,7 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
-## Unreleased
+## 0.6.0 — 2026-12-19
 
 - **A duplicate group rebuilt from tags kept across a plain read could swap two copies' tags.** A plain `read({anchors: false})` past the anchor space keeps `tags` without rows, in window-service order; rebuilding sorted old copies by that order against current copies by line number let an edit land on another identical line. Old rows are now sorted by index before neighbour matching.
 - **A second leading U+FEFF was swallowed.** UTF-8 and GBK decoders now use `ignoreBOM: true`; only `decodeBytes` strips the one framing BOM, so a following U+FEFF stays first-line content through read and write.

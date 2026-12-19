@@ -1,6 +1,6 @@
 {
   "name": "pi-tiny-better-edit",
-  "version": "0.5.4",
+  "version": "0.6.0",
   "type": "module",
   "description": "Lean hash-anchored read/edit tools for pi: 3-char anchors, fail-closed recovery, 595 tokens of always-on prompt.",
   "license": "MPL-2.0",
