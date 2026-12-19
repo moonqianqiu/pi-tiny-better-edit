@@ -74,12 +74,9 @@ export function prepareEditArguments(input: unknown): unknown {
 		args.edits = [args.edits];
 	}
 
-	// The flat shape is the *only* shape when no non-empty `edits` array came with
-	// it. A `from` of the wrong type still has to reach `assertEditItems`: dropping
-	// it here would answer "no edits were given" about a call that gave one. A
-	// top-level `from` sent beside a non-empty `edits` array is such a call too: it
-	// becomes one more item so the shape check names it instead of letting the
-	// array win silently.
+	// A top-level `from` always becomes an item, alone or beside a non-empty
+	// `edits` array. Dropping it would answer "no edits were given" about a call
+	// that gave one, or let the array win silently and ignore the other half.
 	if (args.from !== undefined) {
 		const list: unknown[] = Array.isArray(args.edits) ? [...args.edits] : [];
 		// Values travel as the client sent them; `assertEditItems` is the one place
@@ -386,8 +383,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 						}
 
 						aborted();
-						const applied = applyEditsTracked(current, ranges);
-						const after = applied.lines;
+						const { lines: after, eolShifts } = applyEditsTracked(current, ranges);
 						const beforeText = joinLines(before);
 						const afterBody = joinLines(after);
 						const afterText = bom + afterBody;
@@ -447,7 +443,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 							served: diff.visible,
 						});
 
-						const eolNote = eolShiftNote(applied.eolShifts);
+						const eolNote = eolShiftNote(eolShifts);
 						const omitNote = omittedDeletes > 0 ? omittedDeleteNote(omittedDeletes) : "";
 
 						return {

@@ -217,7 +217,11 @@ export function buildAnchorRows(
 	// matched against the current group in ascending index order, so the old
 	// group has to be in that same order or two copies trade tags.
 	for (const list of previousByText.values()) {
-		list.sort((a, b) => a.index - b.index || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+		list.sort((a, b) => {
+			if (a.index !== b.index) return a.index - b.index;
+			if (a.tag === b.tag) return 0;
+			return a.tag < b.tag ? -1 : 1;
+		});
 	}
 	const deadReserved = new Set(reserved);
 	const taken = new Map<string, string>();
