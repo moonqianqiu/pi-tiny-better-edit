@@ -63,7 +63,7 @@ Returns \`<path> · <n> lines\` then one row per line:
 | anchor belongs to another file | \`E_FOREIGN\` |
 | identical lines now ambiguous | \`E_AMBIG\` + candidates |
 | ranges overlap | \`E_OVERLAP\`, nothing written |
-| content identical | \`E_NOOP\`; three in a row become \`E_LOOP\` |
+| content identical | \`E_NOOP\`; three in a row become \`E_LOOP\` (a fresh read starts the count again) |
 | write failed | \`E_IO\` + \`publication: UNKNOWN\`: read before retrying |
 | neither UTF-8 nor GBK, or UTF-16/32 | \`E_ENCODING\`, nothing written |
 | character GBK cannot hold | \`E_ENCODING\` naming it, nothing written |
@@ -75,7 +75,7 @@ Returns \`<path> · <n> lines\` then one row per line:
 - Line endings are per line and copied from the file: CRLF stays CRLF, LF stays LF, mixed stays mixed.
   A 1:1 replacement gives every line back its own ending; an inserted line copies the ending of the line it sits beside.
   Inserting after the last line preserves whether it was terminated; deleting the last line removes that line and its terminator.
-- BOM is stripped for display and preserved on write.
+- BOM is stripped for display and preserved on write; only the single leading UTF-8 BOM is framing, a second \`U+FEFF\` right after it is first-line content.
 - GBK files that survive a byte-for-byte round trip are read as Chinese and written back as GBK; the read header says \`· GBK, no emoji\`.
   A GBK file that does not round-trip, or a UTF-8 BOM over a GBK body, is shown with \`not UTF-8\` / \`BOM · not UTF-8\` and edit refuses with the reason.
   A character GBK has no bytes for (emoji, most scripts beyond Chinese/ASCII) is refused,

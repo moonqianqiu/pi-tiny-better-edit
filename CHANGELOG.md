@@ -2,6 +2,13 @@
 
 Notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/); the package is pre-1.0, so the tool schema may still change in a minor.
 
+## Unreleased
+
+- **A duplicate group rebuilt from tags kept across a plain read could swap two copies' tags.** A plain `read({anchors: false})` past the anchor space keeps `tags` without rows, in window-service order; rebuilding sorted old copies by that order against current copies by line number let an edit land on another identical line. Old rows are now sorted by index before neighbour matching.
+- **A second leading U+FEFF was swallowed.** UTF-8 and GBK decoders now use `ignoreBOM: true`; only `decodeBytes` strips the one framing BOM, so a following U+FEFF stays first-line content through read and write.
+- **The line-ending note compared indexes instead of surviving lines.** A batch that deleted and appended at once warned about a change that never happened, while closing an unterminated last line never warned. `applyEditsTracked` records terminators of surviving line copies and reports only real changes.
+- **Smaller fixes:** `read` treats `limit: null` like an omitted limit and refuses blank `offset`/`limit` as `E_BAD_SHAPE`; paths trim again after stripping `@`; `read` checks abort around image work; a top-level `from` beside a non-empty `edits` array becomes an item and blank anchors are refused; undo write failures report `E_IO` with `publication: UNKNOWN`; `E_LOOP` counts restart on a fresh read; the release workflow matches the changelog heading as a whole version token. Details in [docs/history/audit-2026-12-19.md](docs/history/audit-2026-12-19.md).
+
 ## 0.5.4 — 2026-12-14
 
 **The 18 source maps leave the tarball; the build still makes them.** 0.5.3 shipped `dist/` including a self-contained `.map` for every `.js`, which came to 235 kB of the 372 kB `dist/` — 63% of the code payload, 18 of 40 files. Nothing reads them by default: Node consults a map only under `--enable-source-maps`, and pi's `cli.js` sets neither that flag nor `setSourceMapsEnabled`.
