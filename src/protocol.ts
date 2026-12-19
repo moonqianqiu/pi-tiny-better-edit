@@ -212,6 +212,13 @@ export function buildAnchorRows(
 		if (list) list.push(row);
 		else previousByText.set(row.text, [row]);
 	}
+	// Tag order is not line order: a snapshot that only kept tags across a plain
+	// read hands them over in the order they were served. Duplicate rows are
+	// matched against the current group in ascending index order, so the old
+	// group has to be in that same order or two copies trade tags.
+	for (const list of previousByText.values()) {
+		list.sort((a, b) => a.index - b.index || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+	}
 	const deadReserved = new Set(reserved);
 	const taken = new Map<string, string>();
 	for (const tag of previousByTag.keys()) taken.set(tag, deadOwner(tag));

@@ -1163,3 +1163,27 @@ test("a cancelled call stops before it reads or writes", async () => {
 		await fresh.cleanup();
 	}
 });
+
+test("tags kept across a plain read keep their physical lines when duplicate rows are rebuilt", async () => {
+	// Reading the tail window before the head puts the snapshot's tags out of
+	// line order. A plain read of the same file grown past the anchor space keeps
+	// those tags without rows; shrinking the file back then rebuilds every row
+	// from the tag map. Matching the old duplicate group by tag order instead of
+	// line order swaps two copies, and an edit lands on the wrong line.
+	const ws = await workspace("a\nx\nx\nx\nx\nb\n");
+	try {
+		const tail = rowsOf(await ws.read({ path: "a.ts", offset: 4, limit: 3 }));
+		const head = rowsOf(await ws.read({ path: "a.ts", offset: 1, limit: 3 }));
+		assert.equal(head[2], `${anchorOf(head[2])}│x`);
+		await appendFile(ws.file, Array.from({ length: 33_000 }, (_, i) => `pad ${i}`).join("\n") + "\n");
+		await ws.read({ path: "a.ts", limit: 1, anchors: false });
+		assert.equal(tail.length, 3);
+		await writeFile(ws.file, "a\nx\nx\nx\nx\nb\n", "utf-8");
+		// Reading the head again rebuilds the snapshot from the kept tags.
+		await ws.read({ path: "a.ts", offset: 1, limit: 3 });
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(head[2]), text: "X" }] });
+		assert.equal(await ws.text(), "a\nx\nX\nx\nx\nb\n", "the edit must change the copy the anchor was served for");
+	} finally {
+		await ws.cleanup();
+	}
+});
