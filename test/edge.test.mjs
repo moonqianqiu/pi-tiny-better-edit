@@ -339,3 +339,47 @@ test("help renders the manual for both tools", async () => {
 		await ws.cleanup();
 	}
 });
+
+test("a top-level from beside a non-empty edits array is not dropped", async () => {
+	// The flat fields and an `edits` array in one call: the array used to win
+	// silently and a numeric `from` vanished, so the one edit applied while the
+	// other half of the call was ignored without a word.
+	const ws = await workspace("one\ntwo\nthree\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await assert.rejects(
+			() =>
+				ws.edit(
+					prepareEditArguments({
+						path: "a.ts",
+						edits: [{ from: anchorOf(rows[0]), text: "ONE" }],
+						from: 2,
+						text: "TWO",
+					}),
+				),
+			(error) => error.code === "E_BAD_SHAPE" && /line number/.test(error.message),
+		);
+		assert.equal(await ws.text(), "one\ntwo\nthree\n", "the refusal must write nothing");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a blank anchor in from or to is refused as a shape error", async () => {
+	const ws = await workspace("one\ntwo\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const from = anchorOf(rows[0]);
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from: "  ", text: "x" }] }),
+			(error) => error.code === "E_BAD_SHAPE" && /from/.test(error.message),
+		);
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", edits: [{ from, to: "", text: "x" }] }),
+			(error) => error.code === "E_BAD_SHAPE" && /to/.test(error.message),
+		);
+		assert.equal(await ws.text(), "one\ntwo\n");
+	} finally {
+		await ws.cleanup();
+	}
+});

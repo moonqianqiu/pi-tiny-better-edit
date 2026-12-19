@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, lstat, readFile, realpath, symlink, truncate, unlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, lstat, readFile, realpath, symlink, truncate, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { anchorOf, plain, rowsOf, workspace } from "./helpers.mjs";
@@ -1184,6 +1184,102 @@ test("tags kept across a plain read keep their physical lines when duplicate row
 		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(head[2]), text: "X" }] });
 		assert.equal(await ws.text(), "a\nx\nX\nx\nx\nb\n", "the edit must change the copy the anchor was served for");
 	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a null limit reads like an omitted limit, and blank address fields get a shape error", async () => {
+	const ws = await workspace("a\nb\n");
+	try {
+		const page = await ws.read({ path: "a.ts", limit: null });
+		assert.match(plain(page), /^a\.ts · 2 lines\n/);
+		// `offset: null` was already read as "not sent"; `limit: null` has to say
+		// the same thing instead of "null is not a number of lines".
+		assert.doesNotMatch(plain(page), /lines 1-1/);
+		for (const offset of ["", "  ", "\u00A0"]) {
+			await assert.rejects(
+				() => ws.read({ path: "a.ts", offset }),
+				(error) => error.code === "E_BAD_SHAPE" && /offset/.test(error.message) && /empty/.test(error.message),
+				`offset ${JSON.stringify(offset)} was not refused as empty`,
+			);
+		}
+		for (const limit of ["", "  "]) {
+			await assert.rejects(
+				() => ws.read({ path: "a.ts", limit }),
+				(error) => error.code === "E_BAD_SHAPE" && /limit/.test(error.message) && /empty/.test(error.message),
+				`limit ${JSON.stringify(limit)} was not refused as empty`,
+			);
+		}
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a path wrapped in unicode spaces or an @ prefix still names the file", async () => {
+	const ws = await workspace("one\ntwo\n");
+	try {
+		// Unicode spaces become plain spaces first and are trimmed after; an
+		// older order stripped `@` after trimming only, leaving `@ a.ts` as
+		// " a.ts" with a leading space that no file has.
+		for (const path of ["\u00A0a.ts", "a.ts\u3000", " @a.ts\u00A0", "\u3000a.ts ", "@a.ts", "@ a.ts", "@\u00A0a.ts"]) {
+			const result = await ws.read({ path });
+			assert.equal(rowsOf(result).length, 2, `${JSON.stringify(path)} did not open a.ts`);
+		}
+		// An interior unicode space is the ordinary space in a file's name.
+		await writeFile(join(ws.dir, "a b.ts"), "x\n", "utf-8");
+		assert.equal(rowsOf(await ws.read({ path: "a\u00A0b.ts" })).length, 1);
+		const rows = rowsOf(await ws.read({ path: "\u00A0a.ts" }));
+		await ws.edit({ path: "@\u3000a.ts", edits: [{ from: anchorOf(rows[1]), text: "TWO" }] });
+		assert.equal(await ws.text(), "one\nTWO\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("E_LOOP forgets attempts once the file is read again", async () => {
+	const ws = await workspace("a\nb\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const edit = (from) => ws.edit({ path: "a.ts", edits: [{ from, text: "a" }] });
+		await assert.rejects(() => edit(anchorOf(rows[0])), (error) => error.code === "E_NOOP");
+		await assert.rejects(() => edit(anchorOf(rows[0])), (error) => error.code === "E_NOOP");
+		await assert.rejects(() => edit(anchorOf(rows[0])), (error) => error.code === "E_LOOP");
+		// A fresh read is new evidence the model checked the line again; the next
+		// identical no-op is answered as a no-op, not as a loop across snapshots.
+		const again = rowsOf(await ws.read({ path: "a.ts" }));
+		await assert.rejects(() => edit(anchorOf(again[0])), (error) => error.code === "E_NOOP");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a failed undo write is reported as E_IO with an unknown publication", async (t) => {
+	const ws = await workspace("alpha\nbeta\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		await ws.edit({ path: "a.ts", edits: [{ from: anchorOf(rows[0]), text: "ALPHA" }] });
+		// Force the atomic replace to fail while stat and read still succeed: a
+		// read-only target blocks the rename on Windows, a read-only directory
+		// blocks the temp file on POSIX. Root ignores directory modes.
+		if (process.platform === "win32") await chmod(ws.file, 0o444);
+		else if (process.getuid?.() !== 0) await chmod(ws.dir, 0o555);
+		else {
+			t.skip("root bypasses a read-only directory");
+			return;
+		}
+		await assert.rejects(
+			() => ws.edit({ path: "a.ts", undo: true }),
+			(error) => {
+				assert.equal(error.code, "E_IO");
+				assert.match(error.message, /undoing a\.ts failed/);
+				assert.match(error.message, /undo may have landed/);
+				assert.match(error.message, /publication: UNKNOWN/);
+				return true;
+			},
+		);
+		assert.equal(await ws.text(), "ALPHA\nbeta\n");
+	} finally {
+		if (process.platform !== "win32") await chmod(ws.dir, 0o755).catch(() => {});
 		await ws.cleanup();
 	}
 });

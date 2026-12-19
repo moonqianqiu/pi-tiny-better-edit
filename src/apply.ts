@@ -17,6 +17,18 @@ export interface EditRange {
 	at?: "before" | "after";
 }
 
+/** A line that survived the edit with a different terminator than it had. */
+export interface EolShift {
+	from: Eol;
+	to: Eol;
+}
+
+export interface ApplyOutcome {
+	lines: Line[];
+	/** Only surviving lines. Replaced and inserted lines are new, not conversions. */
+	eolShifts: EolShift[];
+}
+
 interface Placement {
 	start: number;
 	/** Exclusive end. */
@@ -35,9 +47,25 @@ function toPlacement(range: EditRange, index: number): Placement {
 }
 
 export function applyEdits(lines: Line[], ranges: EditRange[]): Line[] {
-	if (ranges.length === 0) return lines.map((line) => ({ ...line }));
+	return applyEditsTracked(lines, ranges).lines;
+}
+
+/**
+ * Same surgery, plus which surviving lines changed their terminator.
+ *
+ * A terminator can only change in place on a line that survives: closing an
+ * unterminated last line when a line is inserted after it. Asking the splice
+ * itself avoids guessing from before/after indexes, which misalign as soon as a
+ * batch inserts and deletes at once.
+ */
+export function applyEditsTracked(lines: Line[], ranges: EditRange[]): ApplyOutcome {
+	if (ranges.length === 0) return { lines: lines.map((line) => ({ ...line })), eolShifts: [] };
 
 	const document = lines.map((line) => ({ ...line }));
+	// Each copy's original terminator, so a copy that survives every splice can
+	// still be compared with how it started even after an in-place rewrite.
+	const originEols = new Map<Line, Eol>();
+	for (let i = 0; i < lines.length; i++) originEols.set(document[i], lines[i].eol);
 	// A file with no lines is addressed through a placeholder row, and there is
 	// no line for an insertion to sit beside: `at` there can only mean "this is
 	// the first line". Pointing both kinds of placement at that row makes the
@@ -67,7 +95,12 @@ export function applyEdits(lines: Line[], ranges: EditRange[]): Line[] {
 	// otherwise apply top-down against coordinates that no longer mean anything,
 	// and edit a line the model never named.
 	for (let i = sorted.length - 1; i >= 0; i--) replaceRange(document, sorted[i]);
-	return document;
+	const eolShifts: EolShift[] = [];
+	for (const line of document) {
+		const from = originEols.get(line);
+		if (from !== undefined && from !== line.eol) eolShifts.push({ from, to: line.eol });
+	}
+	return { lines: document, eolShifts };
 }
 
 /**

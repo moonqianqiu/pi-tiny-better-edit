@@ -50,8 +50,11 @@ jobs:
             -H "Accept: application/vnd.github.raw" > changelog.md
 
           # The version's own section: from its heading up to the next one.
+          # The heading has to match the whole version token: prefix matching
+          # would take `## 0.3.1` from `## 0.3.10 — ...` when a release is backfilled.
           awk -v v="$version" '
-            index($0, "## " v) == 1 { inside = 1; next }
+            { head = "## " v }
+            $0 == head || index($0, head " ") == 1 { inside = 1; next }
             inside && index($0, "## ") == 1 { exit }
             inside { print }
           ' changelog.md > section.md

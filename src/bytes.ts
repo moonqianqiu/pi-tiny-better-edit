@@ -110,7 +110,7 @@ type GbkProbe = { text: string } | { failure: "decode" | "round-trip" };
 function probeGbk(body: Buffer): GbkProbe {
 	let text: string;
 	try {
-		text = new TextDecoder("gbk", { fatal: true }).decode(body);
+		text = new TextDecoder("gbk", { fatal: true, ignoreBOM: true }).decode(body);
 	} catch {
 		return { failure: "decode" };
 	}
@@ -140,7 +140,7 @@ let gbkEncodeTable: Map<string, [number, number]> | undefined;
 function gbkEncoder(): Map<string, [number, number]> {
 	if (gbkEncodeTable) return gbkEncodeTable;
 	const table = new Map<string, [number, number]>();
-	const decoder = new TextDecoder("gbk", { fatal: true });
+	const decoder = new TextDecoder("gbk", { fatal: true, ignoreBOM: true });
 	for (let lead = 0x81; lead <= 0xfe; lead++) {
 		for (let trail = 0x40; trail <= 0xfe; trail++) {
 			if (trail === 0x7f) continue;
@@ -210,7 +210,10 @@ export function encodeGbk(text: string): Buffer {
 
 function decodeUtf8(body: Buffer): { text: string; invalid: boolean } {
 	try {
-		return { text: new TextDecoder("utf-8", { fatal: true }).decode(body), invalid: false };
+		// `decodeBytes` strips the one framing BOM itself. A decoder left on its
+		// default would strip a second leading U+FEFF as well, hiding a real
+		// character in the first line and writing it away on the next edit.
+		return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body), invalid: false };
 	} catch {
 		return { text: body.toString("utf-8"), invalid: true };
 	}

@@ -133,7 +133,14 @@ function aborted(signal: AbortSignal | undefined): void {
  */
 function assertAddressShape(offset: unknown): void {
 	if (offset === undefined || offset === null) return;
-	if (typeof offset === "string") return;
+	if (typeof offset === "string") {
+		if (offset.trim().length === 0) {
+			throw new ToolError("E_BAD_SHAPE", "`offset` is an empty string; give a line number or an anchor.", {
+				next: "Pass a JSON number for a line, a 3-character tag from the rows, or omit `offset` to start at line 1.",
+			});
+		}
+		return;
+	}
 	if (typeof offset === "number" && Number.isFinite(offset)) return;
 	throw new ToolError("E_BAD_SHAPE", "`offset` must be a line number or an anchor.", {
 		next: "Pass a JSON number for a line, or a 3-character tag from the rows (a pasted row works too).",
@@ -166,7 +173,10 @@ async function readFileAsRows(
 	const mimeType = await detectSupportedImageMimeTypeFromFile(abs).catch(() => undefined);
 	aborted(signal);
 	if (mimeType) {
-		const blocks = await imageBlocks(await readFile(abs), mimeType, display, ctx.model);
+		const imageBytes = await readFile(abs);
+		aborted(signal);
+		const blocks = await imageBlocks(imageBytes, mimeType, display, ctx.model);
+		aborted(signal);
 		const unsupported = ctx.model && !ctx.model.input.includes("image") ? ctx.model.id : undefined;
 		return { blocks, lines: 0, imageUnsupportedByModel: unsupported };
 	}
@@ -277,6 +287,11 @@ async function readFileAsRows(
 	if (limit === undefined) {
 		requested = lines.length - start;
 	} else {
+		if (typeof limit === "string" && limit.trim().length === 0) {
+			throw new ToolError("E_BAD_SHAPE", "`limit` is an empty string; pass a number of lines, or omit it.", {
+				next: "Pass a positive number of lines, or omit `limit` to read to the end.",
+			});
+		}
 		// A number sent as a string has one reading, so it is taken; anything else
 		// keeps its own text and is named as it arrived ("limit true is not a
 		// number of lines", not "limit 10 is not a number").
@@ -383,7 +398,7 @@ export function createReadTool(snapshots: SnapshotStore) {
 		constrainedSampling: { type: "json_schema" as const, strict: "prefer" as const },
 		async execute(
 			_toolCallId: string,
-			params: { path: string; offset?: number | string; limit?: number | string; anchors?: boolean; help?: boolean },
+			params: { path: string; offset?: number | string | null; limit?: number | string | null; anchors?: boolean; help?: boolean },
 			signal: AbortSignal | undefined,
 			_onUpdate: unknown,
 			ctx: ExtensionContext,
@@ -399,8 +414,8 @@ export function createReadTool(snapshots: SnapshotStore) {
 			try {
 				outcome = await readFileAsRows(
 					params.path,
-					params.offset,
-					params.limit,
+					params.offset ?? undefined,
+					params.limit ?? undefined,
 					asFlag(params.anchors) !== false,
 					ctx,
 					snapshots,

@@ -7,7 +7,7 @@ import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { applyEdits, type EditRange } from "./apply.ts";
+import { type EolShift, applyEditsTracked, type EditRange } from "./apply.ts";
 import {
 	type Encoding,
 	type Eol,
@@ -17,7 +17,6 @@ import {
 	assertSizeWithinLimit,
 	decodeBytes,
 	encodeGbk,
-	isPlaceholderLine,
 	joinLines,
 	loneSurrogateAt,
 	statFile,
@@ -36,7 +35,7 @@ import { indentDrift, renderDrift } from "./indent.ts";
 import { withFileLock } from "./lock.ts";
 import { COPIED_ROW_PATTERN } from "./protocol.ts";
 import { resolveRange } from "./resolve.ts";
-import type { SnapshotStore } from "./snapshot.ts";
+import type { FileSnapshot, SnapshotStore } from "./snapshot.ts";
 import type { UndoStore } from "./undo.ts";
 
 interface EditItem {
@@ -77,9 +76,11 @@ export function prepareEditArguments(input: unknown): unknown {
 
 	// The flat shape is the *only* shape when no non-empty `edits` array came with
 	// it. A `from` of the wrong type still has to reach `assertEditItems`: dropping
-	// it here would answer "no edits were given" about a call that gave one.
-	const hasEditsArray = Array.isArray(args.edits) && args.edits.length > 0;
-	if (typeof args.from === "string" || (!hasEditsArray && args.from !== undefined)) {
+	// it here would answer "no edits were given" about a call that gave one. A
+	// top-level `from` sent beside a non-empty `edits` array is such a call too: it
+	// becomes one more item so the shape check names it instead of letting the
+	// array win silently.
+	if (args.from !== undefined) {
 		const list: unknown[] = Array.isArray(args.edits) ? [...args.edits] : [];
 		// Values travel as the client sent them; `assertEditItems` is the one place
 		// that decides what each field may be. Filtering by type here would answer
@@ -121,7 +122,7 @@ function assertEditItems(items: unknown[]): asserts items is EditItem[] {
 			});
 		}
 		const value = item as Record<string, unknown>;
-		if (typeof value.from !== "string" || value.from.length === 0) {
+		if (typeof value.from !== "string" || value.from.trim().length === 0) {
 			throw new ToolError(
 				"E_BAD_SHAPE",
 				typeof value.from === "number"
@@ -130,12 +131,12 @@ function assertEditItems(items: unknown[]): asserts items is EditItem[] {
 				typeof value.from === "number" ? lineNumberHint : undefined,
 			);
 		}
-		if (value.to !== undefined && typeof value.to !== "string") {
+		if (value.to !== undefined && (typeof value.to !== "string" || value.to.trim().length === 0)) {
 			throw new ToolError(
 				"E_BAD_SHAPE",
 				typeof value.to === "number"
 					? `${label}.to is a line number; anchors are the 3-character tags from the rows.`
-					: `${label}.to must be a string anchor when present.`,
+					: `${label}.to must be a non-empty anchor string when present.`,
 				typeof value.to === "number" ? lineNumberHint : undefined,
 			);
 		}
@@ -229,7 +230,10 @@ function givenEdits(edits: unknown): boolean {
 }
 
 export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore) {
-	const attempts = new Map<string, { key: string; count: number }>();
+	// The snapshot an attempt was made against: a read builds a new snapshot, so
+	// checking the line again and retrying starts a fresh count instead of
+	// inheriting a loop verdict from the older view.
+	const attempts = new Map<string, { key: string; count: number; snapshot: FileSnapshot }>();
 
 	return {
 		name: "edit",
@@ -354,8 +358,9 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 
 						const key = loopKey(items);
 						const attempt = attempts.get(abs);
-						if (attempt && attempt.key === key && attempt.count >= 2) {
-							throw new ToolError("E_LOOP", `the same edit was already sent ${attempt.count + 1} times and changed nothing.`);
+						const prior = attempt?.snapshot === snapshot ? attempt : undefined;
+						if (prior && prior.key === key && prior.count >= 2) {
+							throw new ToolError("E_LOOP", `the same edit was already sent ${prior.count + 1} times and changed nothing.`);
 						}
 
 						const ranges: EditRange[] = [];
@@ -381,7 +386,8 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 						}
 
 						aborted();
-						const after = applyEdits(current, ranges);
+						const applied = applyEditsTracked(current, ranges);
+						const after = applied.lines;
 						const beforeText = joinLines(before);
 						const afterBody = joinLines(after);
 						const afterText = bom + afterBody;
@@ -390,8 +396,8 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 							// The count belongs to this exact edit. A different no-op is a
 							// different mistake, and inheriting the previous count would
 							// report "sent 4 times" on its second attempt.
-							const sameEdit = attempt?.key === key ? attempt.count : 0;
-							attempts.set(abs, { key, count: sameEdit + 1 });
+							const sameEdit = prior?.key === key ? prior.count : 0;
+							attempts.set(abs, { key, count: sameEdit + 1, snapshot });
 							throw new ToolError("E_NOOP", `nothing changed in ${display}.`, {
 								next: "The content you sent is already there; read the file if you meant a different line.",
 							});
@@ -441,7 +447,7 @@ export function createEditTool(snapshots: SnapshotStore, undoRecords: UndoStore)
 							served: diff.visible,
 						});
 
-						const eolNote = eolShiftNote(before, after);
+						const eolNote = eolShiftNote(applied.eolShifts);
 						const omitNote = omittedDeletes > 0 ? omittedDeleteNote(omittedDeletes) : "";
 
 						return {
@@ -502,26 +508,17 @@ function digestOf(bytes: Buffer): string {
 
 /**
  * Terminators are invisible to the model (`\r` is stripped from every row), so
- * an edit that moves a line from one ending to another has to say so. Compare
- * the lines that survived, not the whole-file counts: deleting a CRLF line also
- * lowers the CRLF count, but it did not convert any surviving line to LF.
- * Insertions and deletions change the line count and are therefore not
- * terminator conversions; an empty-file placeholder is not a physical line.
+ * an edit that changes a surviving line's ending has to say so. The splice
+ * reports those lines itself: deleting a CRLF line lowers the CRLF count without
+ * converting anything, and a batch that inserts and deletes at once keeps the
+ * line count while moving every row down, so neither counts nor before/after
+ * indexes can tell which lines survived unchanged. Closing an unterminated last
+ * line is the only in-place change, and it is reported.
  */
-function eolShiftNote(before: readonly Line[], after: readonly Line[]): string {
-	const beforePhysical = before.filter((line) => !isPlaceholderLine(line));
-	const afterPhysical = after.filter((line) => !isPlaceholderLine(line));
-	if (beforePhysical.length !== afterPhysical.length) return "";
-	if (beforePhysical.length === 0) return "";
-	const targets = new Set<string>();
-	let moved = 0;
-	for (let i = 0; i < beforePhysical.length; i++) {
-		if (beforePhysical[i].eol === afterPhysical[i].eol) continue;
-		moved++;
-		targets.add(eolLabel(afterPhysical[i].eol));
-	}
-	if (moved === 0) return "";
-	return `\n${moved} line ending(s) became ${[...targets].join("/")}`;
+function eolShiftNote(shifts: readonly EolShift[]): string {
+	if (shifts.length === 0) return "";
+	const targets = new Set(shifts.map((shift) => eolLabel(shift.to)));
+	return `\n${shifts.length} line ending(s) became ${[...targets].join("/")}`;
 }
 
 function eolLabel(eol: Eol): string {
@@ -583,7 +580,14 @@ async function undoLast(
 	// rebuilding can fail; the edit must then fail with the file untouched,
 	// rather than restore bytes and throw while the undo record is already gone.
 	const rows = snapshots.rowsFor(abs, lines);
-	await writeFileAtomic(abs, record.beforeBytes, info.mode);
+	try {
+		await writeFileAtomic(abs, record.beforeBytes, info.mode);
+	} catch (error) {
+		throw new ToolError("E_IO", `undoing ${display} failed: ${(error as Error).message}`, {
+			next: "Check the file on disk before retrying; the undo may have landed.",
+			detail: [`publication: UNKNOWN`],
+		});
+	}
 	undoRecords.delete(abs);
 	snapshots.put({
 		abs,

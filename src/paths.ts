@@ -11,9 +11,10 @@ import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 
 function normalizeInputPath(input: string): string {
-	let path = input.trim();
-	path = path.replace(UNICODE_SPACES, " ");
-	if (path.startsWith("@")) path = path.slice(1);
+	// Unicode spaces become plain spaces before trimming, then the `@` prefix is
+	// stripped and whatever whitespace it was hiding is trimmed too.
+	let path = input.replace(UNICODE_SPACES, " ").trim();
+	if (path.startsWith("@")) path = path.slice(1).trim();
 	if (path === "~") path = homedir();
 	else if (path.startsWith("~/") || path.startsWith("~\\")) path = homedir() + path.slice(1);
 	return path;

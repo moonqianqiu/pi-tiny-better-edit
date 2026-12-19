@@ -73,6 +73,65 @@ test("a BOM and CRLF survive the same edit", async () => {
 	}
 });
 
+test("a second BOM at the start of the body is content, not framing", async () => {
+	// One leading UTF-8 BOM is the file's framing; a second U+FEFF right after
+	// it is a character in the first line. A decoder that strips a BOM from any
+	// stream it sees would hide that character, and an edit would write the file
+	// back one character shorter than it was read.
+	const ws = await workspace(Buffer.from([0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf, 0x61, 0x0a]));
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		assert.deepEqual(
+			rows.map((row) => row.slice(4)),
+			["\uFEFFa"],
+		);
+		await ws.edit({ path: "a.ts", edits: [{ from: rows[0].slice(0, 3), text: "\uFEFFA" }] });
+		const bytes = await ws.bytes();
+		assert.deepEqual([...bytes], [0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf, 0x41, 0x0a]);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("a batch delete plus append does not claim a surviving line ending changed", async () => {
+	// The delete and the append together keep the line count, but the lines that
+	// survived kept their own terminators: comparing the file index by index
+	// lines `c` up with the new `d` and invents a change that never happened.
+	const ws = await workspace("a\r\nb\nc\r\n");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const result = await ws.edit({
+			path: "a.ts",
+			edits: [
+				{ from: rows[1].slice(0, 3), text: "" },
+				{ from: rows[2].slice(0, 3), at: "after", text: "d" },
+			],
+		});
+		assert.doesNotMatch(plain(result), /line ending/);
+		assert.equal(await ws.text(), "a\r\nc\r\nd\r\n");
+	} finally {
+		await ws.cleanup();
+	}
+});
+
+test("appending after an unterminated last line says its ending changed", async () => {
+	// Closing the last line with a terminator is the one edit that changes a
+	// surviving line's ending from none to the file's style; the model cannot see
+	// that from the rows, so the receipt has to mention it.
+	const ws = await workspace("a\nb");
+	try {
+		const rows = rowsOf(await ws.read({ path: "a.ts" }));
+		const result = await ws.edit({
+			path: "a.ts",
+			edits: [{ from: rows[1].slice(0, 3), at: "after", text: "c" }],
+		});
+		assert.equal(await ws.text(), "a\nb\nc");
+		assert.match(plain(result), /1 line ending\(s\) became LF/);
+	} finally {
+		await ws.cleanup();
+	}
+});
+
 test("a 2500-line file serves 2000 and continues where it left off", async () => {
 	const source = Array.from({ length: 2500 }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
 	const ws = await workspace(source);
